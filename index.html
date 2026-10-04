@@ -394,15 +394,15 @@ function renderLanding(){
     html+=`</div>`;
   } else if(mode==="create"){
     html+=`<div class="landing-form">
-      <div><label class="label">旅程名稱</label><input class="input" id="tripName" placeholder="例：2026 東京自由行"></div>
-      <div><label class="label">你的暱稱</label><input class="input" id="myName" placeholder="旅伴會看到的名字"></div>
+      <div><label class="label">旅程名稱</label><input autocomplete="off" class="input" id="tripName" placeholder="例：2026 東京自由行"></div>
+      <div><label class="label">你的暱稱</label><input autocomplete="off" class="input" id="myName" placeholder="旅伴會看到的名字"></div>
       <button class="btn-primary" onclick="doCreate()">建立旅程</button>
       <button class="back-btn" onclick="doSetMode(null)">← 返回</button>
     </div>`;
   } else if(mode==="join"){
     html+=`<div class="landing-form">
-      <div><label class="label">房間代碼</label><input class="input input-big" id="joinCode" placeholder="XXXXXX" maxlength="6" oninput="this.value=this.value.toUpperCase()"></div>
-      <div><label class="label">你的暱稱</label><input class="input" id="joinName" placeholder="旅伴會看到的名字"></div>
+      <div><label class="label">房間代碼</label><input autocomplete="off" class="input input-big" id="joinCode" placeholder="XXXXXX" maxlength="6" oninput="this.value=this.value.toUpperCase()"></div>
+      <div><label class="label">你的暱稱</label><input autocomplete="off" class="input" id="joinName" placeholder="旅伴會看到的名字"></div>
       <button class="btn-primary" onclick="doJoin()">加入旅程</button>
       <button class="back-btn" onclick="doSetMode(null)">← 返回</button>
     </div>`;
@@ -665,7 +665,7 @@ function renderModal(){
 
   if(modal==="addMember"){
     title="新增旅伴";
-    body=`<input class="input" id="newMemberName" placeholder="輸入姓名" onkeydown="if(event.key==='Enter')doAddMember()">
+    body=`<input autocomplete="off" class="input" id="newMemberName" placeholder="輸入姓名" onkeydown="if(event.key==='Enter')doAddMember()">
       <button class="btn-primary mt-12" onclick="doAddMember()">新增</button>`;
   }
 
@@ -704,7 +704,7 @@ function renderModal(){
       body+=`<div class="flex gap-8 mb-12" style="align-items:center">
         <span style="width:80px;font-size:14px;font-weight:600">${c.code}</span>
         <span style="font-size:12px;color:var(--c-sub);width:24px">1 =</span>
-        <input type="number" class="input" style="width:100px" id="rate-${c.code}" value="${esc(rates[c.code]||0)}" step="0.01" data-change="update-rate" data-code="${c.code}">
+        <input autocomplete="off" type="number" class="input" style="width:100px" id="rate-${c.code}" value="${esc(rates[c.code]||0)}" step="0.01" data-change="update-rate" data-code="${c.code}">
         <span style="font-size:12px;color:var(--c-sub)">TWD</span>
       </div>`;
     });
@@ -728,10 +728,10 @@ function renderModal(){
       body+=`<button type="button" class="pill ${c.id===curCat?"active":""}" data-cat="${c.id}" data-action="set-category" data-value="${c.id}">${c.name}</button>`;
     });
     body+=`</div></div>
-      <div><label class="label">說明</label><input class="input" id="expDesc" placeholder="例：午餐拉麵" value="${esc(exp?.description||"")}"></div>
+      <div><label class="label">說明</label><input autocomplete="off" class="input" id="costDesc" placeholder="例：午餐拉麵" value="${esc(exp?.description||"")}"></div>
       <div class="flex gap-8">
-        <div style="flex:1"><label class="label">金額</label><div class="amt-wrap"><input type="number" class="input" id="expAmount" placeholder="0" value="${esc(exp?.amount||"")}" inputmode="decimal"><button type="button" class="calc-btn" onclick="openCalc('expAmount')" title="計算機">🧮</button></div></div>
-        <div style="width:140px;flex-shrink:0"><label class="label">幣別</label><select class="input" id="expCurrency" style="appearance:auto;padding-left:10px;padding-right:6px" onchange="onExpCurrencyChange(this.value)">`;
+        <div style="flex:1"><label class="label">金額</label><div class="amt-wrap"><input autocomplete="off" type="number" class="input" id="costAmount" placeholder="0" value="${esc(exp?.amount||"")}" inputmode="decimal"><button type="button" class="calc-btn" onclick="openCalc('costAmount')" title="計算機">🧮</button></div></div>
+        <div style="width:140px;flex-shrink:0"><label class="label">幣別</label><select class="input" id="costCurrency" style="appearance:auto;padding-left:10px;padding-right:6px" onchange="onExpCurrencyChange(this.value)">`;
     {const allowed=getAllowedCurrencies(td);CURRENCIES.filter(c=>allowed.includes(c.code)||c.code===curCurrency).forEach(c=>{body+=`<option value="${c.code}" ${c.code===curCurrency?"selected":""}>${c.symbol} ${c.code}</option>`;});}
     const tripRate=rates[curCurrency]||1;
     const hasCustomRate=!!exp?.customRate;
@@ -744,12 +744,12 @@ function renderModal(){
         </div>
         <div id="customRateInputWrap" style="display:${hasCustomRate?"flex":"none"};align-items:center;gap:8px">
           <span style="font-size:13px;white-space:nowrap">1 <span id="customRateCur">${esc(curCurrency)}</span> =</span>
-          <input type="number" class="input" id="expCustomRate" style="width:110px" value="${esc(exp?.customRate||tripRate)}" step="0.0001" inputmode="decimal" placeholder="${esc(tripRate)}">
+          <input autocomplete="off" type="number" class="input" id="costCustomRate" style="width:110px" value="${esc(exp?.customRate||tripRate)}" step="0.0001" inputmode="decimal" placeholder="${esc(tripRate)}">
           <span style="font-size:13px">TWD</span>
         </div>
       </div>
-      <div><label class="label">日期</label><input type="date" class="input" id="expDate" value="${esc(exp?.date||today())}"></div>
-      <div><label class="label">備註（選填）</label><textarea class="input" id="expNote" placeholder="額外要記錄的事項..." style="resize:vertical;min-height:54px;font-size:14px;line-height:1.5">${esc(exp?.note||"")}</textarea></div>
+      <div><label class="label">日期</label><input autocomplete="off" type="date" class="input" id="costDate" value="${esc(exp?.date||today())}"></div>
+      <div><label class="label">備註（選填）</label><textarea class="input" id="costNote" placeholder="額外要記錄的事項..." style="resize:vertical;min-height:54px;font-size:14px;line-height:1.5">${esc(exp?.note||"")}</textarea></div>
       <div><label class="label" id="payerLabel">${curCat==="refund"?"誰收到的？":"誰付的？"}</label>
         <div class="flex gap-8 mb-8">
           <button type="button" class="pill ${!isMultiPay?"active":""}" id="paySingle" onclick="setPayMode('single')">一人付</button>
@@ -766,7 +766,7 @@ function renderModal(){
         const pay=expPayments.find(p=>p.memberId===m.id);
         const v=pay?pay.amount:0;
         const color=getColor(m.name);
-        body+=`<div class="flex gap-8 mb-12" style="align-items:center"><div class="badge" style="--badge-color:${color}"><span class="badge-avatar" style="background:${color}">${esc(String(m.name||"?")[0])}</span>${esc(m.name)}</div><input type="number" class="input" style="flex:1;max-width:120px" value="${esc(v)}" data-payment="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updatePaidSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${symPay}</span></div>`;
+        body+=`<div class="flex gap-8 mb-12" style="align-items:center"><div class="badge" style="--badge-color:${color}"><span class="badge-avatar" style="background:${color}">${esc(String(m.name||"?")[0])}</span>${esc(m.name)}</div><input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${esc(v)}" data-payment="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updatePaidSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${symPay}</span></div>`;
       });
       body+=`<div id="paidSum" style="font-size:12px;color:var(--c-sub);text-align:right;margin-top:4px"></div>`;
     }
@@ -787,7 +787,7 @@ function renderModal(){
       exp.splits.forEach(s=>{
         const m=members.find(x=>x.id===s.memberId);
         const actualAmt=totalRatio>0?Math.round((s.ratio/totalRatio)*exp.amount*100)/100:0;
-        if(m)body+=`<div class="flex gap-8 mb-12" style="align-items:center">${badgeHTML(m)}<input type="number" class="input" style="flex:1;max-width:120px" value="${esc(actualAmt)}" data-ratio="${esc(m.id)}" inputmode="decimal" placeholder="0"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${(CURRENCIES.find(c=>c.code===exp.currency)||CURRENCIES[0]).symbol}</span></div>`;
+        if(m)body+=`<div class="flex gap-8 mb-12" style="align-items:center">${badgeHTML(m)}<input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${esc(actualAmt)}" data-ratio="${esc(m.id)}" inputmode="decimal" placeholder="0"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${(CURRENCIES.find(c=>c.code===exp.currency)||CURRENCIES[0]).symbol}</span></div>`;
       });
     }
     body+=`<div id="customSum" style="font-size:12px;color:var(--c-sub);text-align:right;margin-top:4px"></div></div>`;
@@ -803,8 +803,8 @@ function renderModal(){
       body+=`<button type="button" class="pill ${myAcct?.type===a.id?"active":""}" data-acct="${a.id}" data-action="set-pay-account" data-value="${a.id}">${a.name}</button>`;
     });
     body+=`</div>
-      <input class="input" id="payAcctName" placeholder="自訂帳戶名稱（如：玉山卡、悠遊卡）" value="${esc(myAcct?.name||"")}" style="font-size:13px;margin-bottom:6px">
-      <input class="input" id="payAcctNote" placeholder="備註（選填，例如：分期 6 期）" value="${esc(myAcct?.note||"")}" style="font-size:13px">
+      <input autocomplete="off" class="input" id="payAcctName" placeholder="自訂帳戶名稱（如：玉山卡、悠遊卡）" value="${esc(myAcct?.name||"")}" style="font-size:13px;margin-bottom:6px">
+      <input autocomplete="off" class="input" id="payAcctNote" placeholder="備註（選填，例如：分期 6 期）" value="${esc(myAcct?.note||"")}" style="font-size:13px">
     </div>
       <button class="btn-primary" onclick="doSaveExpense()">
         ${exp?"儲存修改":"新增"}</button>`;
@@ -825,7 +825,7 @@ function renderModal(){
     members.forEach(m=>{body+=badgeHTML(m,{selected:m.id===lf.borrower,clickId:`loanBorrower-${m.id}`});});
     body+=`</div></div>
       <div class="flex gap-8">
-        <div style="flex:1"><label class="label">金額</label><div class="amt-wrap"><input type="number" class="input" id="loanAmount" placeholder="0" value="${esc(lf.amount||"")}" inputmode="decimal"><button type="button" class="calc-btn" onclick="openCalc('loanAmount')" title="計算機">🧮</button></div></div>
+        <div style="flex:1"><label class="label">金額</label><div class="amt-wrap"><input autocomplete="off" type="number" class="input" id="loanAmount" placeholder="0" value="${esc(lf.amount||"")}" inputmode="decimal"><button type="button" class="calc-btn" onclick="openCalc('loanAmount')" title="計算機">🧮</button></div></div>
         <div style="width:140px;flex-shrink:0"><label class="label">幣別</label><select class="input" id="loanCurrency" style="appearance:auto;padding-left:10px;padding-right:6px" onchange="onLoanCurrencyChange(this.value)">`;
     {const allowed=getAllowedCurrencies(td);const curLoan=lf.currency||"TWD";CURRENCIES.filter(c=>allowed.includes(c.code)||c.code===curLoan).forEach(c=>{body+=`<option value="${c.code}" ${c.code===curLoan?"selected":""}>${c.symbol} ${c.code}</option>`;});}
     const loanCur=lf.currency||"TWD";
@@ -841,13 +841,13 @@ function renderModal(){
         </div>
         <div id="loanCustomRateInputWrap" style="display:${loanHasCustom?"flex":"none"};align-items:center;gap:8px">
           <span style="font-size:13px;white-space:nowrap">1 <span id="loanCustomRateCur">${esc(loanCur)}</span> =</span>
-          <input type="number" class="input" id="loanCustomRate" style="width:110px" value="${esc(lf.customRate||loanTripRate)}" step="0.0001" inputmode="decimal" placeholder="${esc(loanTripRate)}">
+          <input autocomplete="off" type="number" class="input" id="loanCustomRate" style="width:110px" value="${esc(lf.customRate||loanTripRate)}" step="0.0001" inputmode="decimal" placeholder="${esc(loanTripRate)}">
           <span style="font-size:13px">TWD</span>
         </div>
         <p style="font-size:11px;color:var(--c-sub);margin-top:6px">結算時以這個匯率換算成 TWD</p>
       </div>
-      <div><label class="label">日期</label><input type="date" class="input" id="loanDate" value="${esc(lf.date||today())}"></div>
-      <div><label class="label">說明（選填）</label><input class="input" id="loanDesc" placeholder="例：飯店訂金" value="${esc(lf.description||"")}"></div>
+      <div><label class="label">日期</label><input autocomplete="off" type="date" class="input" id="loanDate" value="${esc(lf.date||today())}"></div>
+      <div><label class="label">說明（選填）</label><input autocomplete="off" class="input" id="loanDesc" placeholder="例：飯店訂金" value="${esc(lf.description||"")}"></div>
       <div><label class="label">備註（選填）</label><textarea class="input" id="loanNote" placeholder="額外要記錄的事項..." style="resize:vertical;min-height:54px;font-size:14px;line-height:1.5">${esc(lf.note||"")}</textarea></div>
       <button class="btn-primary" onclick="doSaveLoan()">${exp?"儲存修改":"新增借款"}</button>`;
     if(exp)body+=`<button class="btn-danger" onclick="doDeleteExpense()">刪除這筆借款</button>`;
@@ -1396,7 +1396,7 @@ window.onExpCurrencyChange=function(code){
   if(row)row.style.display=code==="TWD"?"none":"block";
   const cur=document.getElementById("customRateCur");
   if(cur)cur.textContent=code;
-  const input=document.getElementById("expCustomRate");
+  const input=document.getElementById("costCustomRate");
   if(input){const r=STATE.tripData.rates[code]||1;input.placeholder=r;if(!expState.useCustomRate)input.value=r;}
   // Refresh currency symbols in multi-pay and custom-split sections
   const symbol=(CURRENCIES.find(c=>c.code===code)||CURRENCIES[0]).symbol;
@@ -1413,8 +1413,8 @@ window.setPayMode=function(mode){
   if(multi)multi.style.display=mode==="multi"?"block":"none";
   if(mode==="multi"&&multi){
     const members=STATE.tripData.members;
-    const totalAmt=parseFloat(document.getElementById("expAmount")?.value)||0;
-    const currency=document.getElementById("expCurrency")?.value||"TWD";
+    const totalAmt=parseFloat(document.getElementById("costAmount")?.value)||0;
+    const currency=document.getElementById("costCurrency")?.value||"TWD";
     const symbol=(CURRENCIES.find(c=>c.code===currency)||CURRENCIES[0]).symbol;
     // Default: put full amount on the previously-selected single payer
     const defaults={};
@@ -1422,7 +1422,7 @@ window.setPayMode=function(mode){
     let h=`<p style="font-size:12px;color:var(--c-sub);margin-bottom:8px">輸入每位旅伴的付款金額（沒付的留 0）</p>`;
     members.forEach(m=>{
       const color=getColor(m.name);
-      h+=`<div class="flex gap-8 mb-12" style="align-items:center"><div class="badge" style="--badge-color:${color}"><span class="badge-avatar" style="background:${color}">${esc(String(m.name||"?")[0])}</span>${esc(m.name)}</div><input type="number" class="input" style="flex:1;max-width:120px" value="${esc(defaults[m.id])}" data-payment="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updatePaidSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${symbol}</span></div>`;
+      h+=`<div class="flex gap-8 mb-12" style="align-items:center"><div class="badge" style="--badge-color:${color}"><span class="badge-avatar" style="background:${color}">${esc(String(m.name||"?")[0])}</span>${esc(m.name)}</div><input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${esc(defaults[m.id])}" data-payment="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updatePaidSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${symbol}</span></div>`;
     });
     h+=`<div id="paidSum" style="font-size:12px;color:var(--c-sub);text-align:right;margin-top:4px"></div>`;
     multi.innerHTML=h;
@@ -1431,8 +1431,8 @@ window.setPayMode=function(mode){
 };
 
 window.updatePaidSum=function(){
-  const totalAmt=parseFloat(document.getElementById("expAmount")?.value)||0;
-  const currency=document.getElementById("expCurrency")?.value||"TWD";
+  const totalAmt=parseFloat(document.getElementById("costAmount")?.value)||0;
+  const currency=document.getElementById("costCurrency")?.value||"TWD";
   const symbol=(CURRENCIES.find(c=>c.code===currency)||CURRENCIES[0]).symbol;
   let sum=0;
   document.querySelectorAll("[data-payment]").forEach(el=>{sum+=parseFloat(el.value)||0});
@@ -1453,14 +1453,14 @@ window.setSplitMode=function(mode){
   // Rebuild custom amount area if switching to custom
   if(mode==="custom"&&cr){
     const members=STATE.tripData.members.filter(m=>expState.splitMembers[m.id]);
-    const totalAmt=parseFloat(document.getElementById("expAmount")?.value)||0;
-    const currency=document.getElementById("expCurrency")?.value||"TWD";
+    const totalAmt=parseFloat(document.getElementById("costAmount")?.value)||0;
+    const currency=document.getElementById("costCurrency")?.value||"TWD";
     const symbol=(CURRENCIES.find(c=>c.code===currency)||CURRENCIES[0]).symbol;
     const evenSplit=members.length>0?Math.round((totalAmt/members.length)*100)/100:0;
     let h=`<p style="font-size:12px;color:var(--c-sub);margin-bottom:8px">直接輸入每個人應分擔的金額</p>`;
     members.forEach(m=>{
       const color=getColor(m.name);
-      h+=`<div class="flex gap-8 mb-12" style="align-items:center"><div class="badge" style="--badge-color:${color}"><span class="badge-avatar" style="background:${color}">${esc(String(m.name||"?")[0])}</span>${esc(m.name)}</div><input type="number" class="input" style="flex:1;max-width:120px" value="${evenSplit}" data-ratio="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updateCustomSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${symbol}</span></div>`;
+      h+=`<div class="flex gap-8 mb-12" style="align-items:center"><div class="badge" style="--badge-color:${color}"><span class="badge-avatar" style="background:${color}">${esc(String(m.name||"?")[0])}</span>${esc(m.name)}</div><input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${evenSplit}" data-ratio="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updateCustomSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${symbol}</span></div>`;
     });
     h+=`<div id="customSum" style="font-size:12px;color:var(--c-sub);text-align:right;margin-top:4px"></div>`;
     cr.innerHTML=h;
@@ -1470,8 +1470,8 @@ window.setSplitMode=function(mode){
 
 // Show running total of custom amounts vs expense total
 window.updateCustomSum=function(){
-  const totalAmt=parseFloat(document.getElementById("expAmount")?.value)||0;
-  const currency=document.getElementById("expCurrency")?.value||"TWD";
+  const totalAmt=parseFloat(document.getElementById("costAmount")?.value)||0;
+  const currency=document.getElementById("costCurrency")?.value||"TWD";
   const symbol=(CURRENCIES.find(c=>c.code===currency)||CURRENCIES[0]).symbol;
   let sum=0;
   document.querySelectorAll("[data-ratio]").forEach(el=>{sum+=parseFloat(el.value)||0});
@@ -1589,10 +1589,10 @@ window.doSaveLoan=async function(){
 };
 
 window.doSaveExpense=async function(){
-  const desc=$("expDesc")?.value||"";
-  const amount=parseFloat($("expAmount")?.value);
-  const currency=$("expCurrency")?.value||"TWD";
-  const date=$("expDate")?.value||today();
+  const desc=$("costDesc")?.value||"";
+  const amount=parseFloat($("costAmount")?.value);
+  const currency=$("costCurrency")?.value||"TWD";
+  const date=$("costDate")?.value||today();
   if(!Number.isFinite(amount)||amount<=0){alert("消費金額必須是大於 0 的有效數字");return}
   const splitMembers=STATE.tripData.members.filter(m=>expState.splitMembers[m.id]);
   if(!splitMembers.length){alert("請選擇至少一位分帳成員");return}
@@ -1630,10 +1630,10 @@ window.doSaveExpense=async function(){
 
   let customRateVal=null;
   if(expState.useCustomRate&&currency!=="TWD"){
-    customRateVal=parseFloat($("expCustomRate")?.value);
+    customRateVal=parseFloat($("costCustomRate")?.value);
     if(!Number.isFinite(customRateVal)||customRateVal<=0){alert("自訂匯率必須是大於 0 的有效數字");return}
   }
-  const note=$("expNote")?.value?.trim()||"";
+  const note=$("costNote")?.value?.trim()||"";
   const exp={description:desc,amount,currency,category:expState.category,paidBy:payments[0].memberId,payments,splits,date,note,customRate:customRateVal};
 
   const editId=STATE.editExpense?.id||null;
