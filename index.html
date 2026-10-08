@@ -718,7 +718,7 @@ function renderModal(){
     const curCurrency=exp?.currency||"TWD";
     const expPayments=exp?getPayments(exp):null;
     const isMultiPay=!!(expPayments&&expPayments.length>1);
-    const curPaidBy=exp?(expPayments[0]?.memberId||exp.paidBy):(members[0]?.id||"");
+    const curPaidBy=exp?(expPayments[0]?.memberId||exp.paidBy):defaultPayerId(members);
     const selMembers=exp?exp.splits.map(s=>s.memberId):members.map(m=>m.id);
     const isCustom=exp?!exp.splits.every(s=>s.ratio===exp.splits[0]?.ratio):false;
 
@@ -1328,11 +1328,14 @@ window.setPayAcctType=function(type){
   });
 };
 
+// New expenses default the payer to the member this device joined as.
+function defaultPayerId(members){return members.some(m=>m.id===STATE.myMemberId)?STATE.myMemberId:(members[0]?.id||"")}
+
 window.doAddExpense=function(){
   const members=STATE.tripData.members;
   if(members.length<2){alert("請先新增至少 2 位旅伴");setState({tab:"members"});return}
   STATE.editExpense=null;
-  expState={category:"food",paidBy:members[0]?.id||"",splitMembers:Object.fromEntries(members.map(m=>[m.id,true])),splitMode:"equal",customRatios:{},useCustomRate:false,payMode:"single",payments:{},payAcctType:""};
+  expState={category:"food",paidBy:defaultPayerId(members),splitMembers:Object.fromEntries(members.map(m=>[m.id,true])),splitMode:"equal",customRatios:{},useCustomRate:false,payMode:"single",payments:{},payAcctType:""};
   openModal("expense");
 };
 
