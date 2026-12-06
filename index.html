@@ -283,6 +283,13 @@ function getPayments(exp){
   return [{memberId:exp.paidBy,amount:exp.amount}];
 }
 
+// A marked settlement keeps the currency it was handed over in, so a later rate sync
+// does not change how much it covered. Old records (no currency) are plain TWD.
+function settleTWD(s,rates){
+  if(s.currency&&s.currency!=="TWD"&&Number.isFinite(s.origAmount))return s.origAmount*(rates[s.currency]||1);
+  return s.amount;
+}
+
 function calcSettlement(members,expenses,rates,settlements){
   const bal={};members.forEach(m=>{bal[m.id]=0});
   expenses.forEach(exp=>{
@@ -297,8 +304,9 @@ function calcSettlement(members,expenses,rates,settlements){
   });
   // Apply already-marked settlements (from pays to → from's debt decreases, to's credit decreases)
   (settlements||[]).forEach(s=>{
-    if(bal[s.from]!==undefined)bal[s.from]+=s.amount;
-    if(bal[s.to]!==undefined)bal[s.to]-=s.amount;
+    const v=settleTWD(s,rates);
+    if(bal[s.from]!==undefined)bal[s.from]+=v;
+    if(bal[s.to]!==undefined)bal[s.to]-=v;
   });
   const debtors=[],creditors=[];
   Object.entries(bal).forEach(([id,v])=>{if(v<-0.01)debtors.push({id,amount:-v});else if(v>0.01)creditors.push({id,amount:v})});
@@ -595,7 +603,7 @@ function renderTrip(){
       html+=`<div class="settle-card"><h4 class="settle-title">每人收支</h4>`;
       members.forEach(m=>{
         let netTWD=(pp[m.id]?.paid||0)-(pp[m.id]?.owe||0);
-        settledList.forEach(s=>{if(s.from===m.id)netTWD+=s.amount;if(s.to===m.id)netTWD-=s.amount;});
+        settledList.forEach(s=>{const v=settleTWD(s,rates);if(s.from===m.id)netTWD+=v;if(s.to===m.id)netTWD-=v;});
         const net=toDisplay(netTWD,baseCurrency,rates);
         const cls=net>0.01?"net-positive":net<-0.01?"net-negative":"net-zero";
         const meTag=m.id===myMemberId?` <span style="font-size:9px;color:var(--c-primary)">我</span>`:"";
@@ -614,7 +622,7 @@ function renderTrip(){
             <span class="txn-arrow">→</span>
             ${badgeHTML(memberMap[tx.to]||{name:"?"})}
             <span class="txn-amount">${symbol} ${fmtMoney(displayAmt)}</span>
-            <button class="btn-secondary" style="padding:6px 12px;font-size:12px;background:var(--c-green);color:#fff;margin-left:auto" data-action="mark-settled" data-from="${esc(tx.from)}" data-to="${esc(tx.to)}" data-amount="${tx.amount}">✓ 已結算</button>
+            <button class="btn-secondary" style="padding:6px 12px;font-size:12px;background:var(--c-green);color:#fff;margin-left:auto" data-action="mark-settled" data-from="${esc(tx.from)}" data-to="${esc(tx.to)}" data-amount="${tx.amount}" data-currency="${esc(baseCurrency)}">✓ 已結算</button>
           </div>`;
         });
       }
@@ -624,7 +632,7 @@ function renderTrip(){
         html+=`<div class="settle-card"><h4 class="settle-title">已完成結算</h4>`;
         const settlementsMigrating=settledList.some(s=>!s.id);
         settledList.forEach(s=>{
-          const displayAmt=toDisplay(s.amount,baseCurrency,rates);
+          const displayAmt=toDisplay(settleTWD(s,rates),baseCurrency,rates);
           const when=s.date?new Date(s.date).toLocaleDateString("zh-TW",{month:"numeric",day:"numeric"}):"";
           html+=`<div class="txn-row" style="flex-wrap:wrap;gap:6px;opacity:0.75">
             ${badgeHTML(memberMap[s.from]||{name:"?"})}
@@ -787,7 +795,7 @@ function renderModal(){
       exp.splits.forEach(s=>{
         const m=members.find(x=>x.id===s.memberId);
         const actualAmt=totalRatio>0?Math.round((s.ratio/totalRatio)*exp.amount*100)/100:0;
-        if(m)body+=`<div class="flex gap-8 mb-12" style="align-items:center">${badgeHTML(m)}<input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${esc(actualAmt)}" data-ratio="${esc(m.id)}" inputmode="decimal" placeholder="0"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${(CURRENCIES.find(c=>c.code===exp.currency)||CURRENCIES[0]).symbol}</span></div>`;
+        if(m)body+=`<div class="flex gap-8 mb-12" style="align-items:center">${badgeHTML(m)}<input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${esc(actualAmt)}" data-ratio="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updateCustomSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${(CURRENCIES.find(c=>c.code===exp.currency)||CURRENCIES[0]).symbol}</span></div>`;
       });
     }
     body+=`<div id="customSum" style="font-size:12px;color:var(--c-sub);text-align:right;margin-top:4px"></div></div>`;
@@ -1214,14 +1222,17 @@ window.doFromCatDetailEdit=function(id){
   window.doEditExpense(id);
 };
 
-window.doMarkSettled=async function(from,to,amount){
+window.doMarkSettled=async function(from,to,amount,currency="TWD"){
   const id=genId(),date=Date.now();
   await saveTripData(td=>{
     assertMembersExist(td,[from,to]);
     const current=calcSettlement(td.members||[],td.expenses||[],td.rates||DEFAULT_RATES,td.settlements||[]);
     const match=current.find(tx=>tx.from===from&&tx.to===to&&Math.abs(tx.amount-amount)<=0.01);
     if(!match)throw new Error("帳務已變動，請重新整理後再結算");
-    return{...td,settlements:[...(td.settlements||[]),{id,from,to,amount:match.amount,date}]};
+    const rec={id,from,to,amount:match.amount,date};
+    const rate=(td.rates||DEFAULT_RATES)[currency];
+    if(currency!=="TWD"&&rate>0){rec.currency=currency;rec.origAmount=match.amount/rate;}
+    return{...td,settlements:[...(td.settlements||[]),rec]};
   });
 };
 
@@ -1454,22 +1465,33 @@ window.setSplitMode=function(mode){
   const cr=document.getElementById("customRatios");
   if(cr)cr.style.display=mode==="custom"?"block":"none";
   // Rebuild custom amount area if switching to custom
-  if(mode==="custom"&&cr){
-    const members=STATE.tripData.members.filter(m=>expState.splitMembers[m.id]);
-    const totalAmt=parseFloat(document.getElementById("costAmount")?.value)||0;
-    const currency=document.getElementById("costCurrency")?.value||"TWD";
-    const symbol=(CURRENCIES.find(c=>c.code===currency)||CURRENCIES[0]).symbol;
-    const evenSplit=members.length>0?Math.round((totalAmt/members.length)*100)/100:0;
-    let h=`<p style="font-size:12px;color:var(--c-sub);margin-bottom:8px">直接輸入每個人應分擔的金額</p>`;
-    members.forEach(m=>{
-      const color=getColor(m.name);
-      h+=`<div class="flex gap-8 mb-12" style="align-items:center"><div class="badge" style="--badge-color:${color}"><span class="badge-avatar" style="background:${color}">${esc(String(m.name||"?")[0])}</span>${esc(m.name)}</div><input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${evenSplit}" data-ratio="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updateCustomSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${symbol}</span></div>`;
-    });
-    h+=`<div id="customSum" style="font-size:12px;color:var(--c-sub);text-align:right;margin-top:4px"></div>`;
-    cr.innerHTML=h;
-    updateCustomSum();
-  }
+  if(mode==="custom")buildCustomInputs(false);
 };
+
+// Draw one amount box per selected split member. keepTyped=true keeps amounts already typed
+// (used when a member is ticked/unticked while in custom mode).
+function buildCustomInputs(keepTyped){
+  const cr=document.getElementById("customRatios");
+  if(!cr)return;
+  const typed={};
+  if(keepTyped)cr.querySelectorAll("[data-ratio]").forEach(el=>{typed[el.dataset.ratio]=el.value});
+  const members=STATE.tripData.members.filter(m=>expState.splitMembers[m.id]);
+  const totalAmt=parseFloat(document.getElementById("costAmount")?.value)||0;
+  const currency=document.getElementById("costCurrency")?.value||"TWD";
+  const symbol=(CURRENCIES.find(c=>c.code===currency)||CURRENCIES[0]).symbol;
+  // Even split rounded to cents; the last person takes the leftover cent so the total matches exactly.
+  const evenSplit=members.length>0?Math.floor((totalAmt/members.length)*100)/100:0;
+  const lastShare=Math.round((totalAmt-evenSplit*(members.length-1))*100)/100;
+  let h=`<p style="font-size:12px;color:var(--c-sub);margin-bottom:8px">直接輸入每個人應分擔的金額</p>`;
+  members.forEach((m,i)=>{
+    const color=getColor(m.name);
+    const val=keepTyped&&typed[m.id]!==undefined?typed[m.id]:(keepTyped?0:(i===members.length-1?lastShare:evenSplit));
+    h+=`<div class="flex gap-8 mb-12" style="align-items:center"><div class="badge" style="--badge-color:${color}"><span class="badge-avatar" style="background:${color}">${esc(String(m.name||"?")[0])}</span>${esc(m.name)}</div><input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${esc(val)}" data-ratio="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updateCustomSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${symbol}</span></div>`;
+  });
+  h+=`<div id="customSum" style="font-size:12px;color:var(--c-sub);text-align:right;margin-top:4px"></div>`;
+  cr.innerHTML=h;
+  updateCustomSum();
+}
 
 // Show running total of custom amounts vs expense total
 window.updateCustomSum=function(){
@@ -1505,7 +1527,7 @@ document.addEventListener("click",function(e){
     else if(action==="show-cat-detail")window.doShowCatDetail(actionEl.dataset.category,actionEl.dataset.memberId||null);
     else if(action==="show-member-detail")window.doShowMemberDetail(actionEl.dataset.memberId);
     else if(action==="edit-cat-expense")window.doFromCatDetailEdit(actionEl.dataset.id);
-    else if(action==="mark-settled")window.doMarkSettled(actionEl.dataset.from,actionEl.dataset.to,Number(actionEl.dataset.amount));
+    else if(action==="mark-settled")window.doMarkSettled(actionEl.dataset.from,actionEl.dataset.to,Number(actionEl.dataset.amount),actionEl.dataset.currency||"TWD");
     else if(action==="unmark-settled"&&!actionEl.disabled)window.doUnmarkSettled(actionEl.dataset.id);
     else if(action==="set-pay-account")window.setPayAcctType(actionEl.dataset.value||"");
     else if(action==="toggle-currency")window.doToggleAllowedCurrency(actionEl.dataset.code);
@@ -1526,6 +1548,7 @@ document.addEventListener("click",function(e){
     const mid=click.slice(6);
     expState.splitMembers[mid]=!expState.splitMembers[mid];
     el.classList.toggle("selected",expState.splitMembers[mid]);
+    if(expState.splitMode==="custom")buildCustomInputs(true);
   }
   if(click.startsWith("loanLender-")){
     STATE.loanForm.lender=click.slice(11);
