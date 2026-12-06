@@ -283,10 +283,20 @@ function getPayments(exp){
   return [{memberId:exp.paidBy,amount:exp.amount}];
 }
 
-// A marked settlement keeps the currency it was handed over in, so a later rate sync
-// does not change how much it covered. Old records (no currency) are plain TWD.
+// When every expense in the trip is in one foreign currency at the shared trip rate,
+// all debts move with that rate, so a settlement is pinned to that currency and a later
+// rate sync does not reopen it. Mixed-currency trips (or custom rates) stay in TWD.
+function tripPinCurrency(expenses){
+  const curs=new Set((expenses||[]).map(e=>e.currency||"TWD"));
+  if(curs.size!==1)return null;
+  const cur=[...curs][0];
+  if(cur==="TWD"||(expenses||[]).some(e=>e.customRate))return null;
+  return cur;
+}
+// Old records (no currency) are plain TWD.
 function settleTWD(s,rates){
-  if(s.currency&&s.currency!=="TWD"&&Number.isFinite(s.origAmount))return s.origAmount*(rates[s.currency]||1);
+  const r=s.currency?rates[s.currency]:0;
+  if(s.currency&&s.currency!=="TWD"&&Number.isFinite(s.origAmount)&&r>0)return s.origAmount*r;
   return s.amount;
 }
 
@@ -622,7 +632,7 @@ function renderTrip(){
             <span class="txn-arrow">→</span>
             ${badgeHTML(memberMap[tx.to]||{name:"?"})}
             <span class="txn-amount">${symbol} ${fmtMoney(displayAmt)}</span>
-            <button class="btn-secondary" style="padding:6px 12px;font-size:12px;background:var(--c-green);color:#fff;margin-left:auto" data-action="mark-settled" data-from="${esc(tx.from)}" data-to="${esc(tx.to)}" data-amount="${tx.amount}" data-currency="${esc(baseCurrency)}">✓ 已結算</button>
+            <button class="btn-secondary" style="padding:6px 12px;font-size:12px;background:var(--c-green);color:#fff;margin-left:auto" data-action="mark-settled" data-from="${esc(tx.from)}" data-to="${esc(tx.to)}" data-amount="${tx.amount}">✓ 已結算</button>
           </div>`;
         });
       }
@@ -792,9 +802,13 @@ function renderModal(){
     if(isCustom&&exp){
       // Show actual amounts (ratio is already in currency units when amounts entered directly)
       const totalRatio=exp.splits.reduce((s,x)=>s+x.ratio,0);
-      exp.splits.forEach(s=>{
+      const totalCents=Math.round(exp.amount*100);let usedCents=0;
+      exp.splits.forEach((s,i)=>{
         const m=members.find(x=>x.id===s.memberId);
-        const actualAmt=totalRatio>0?Math.round((s.ratio/totalRatio)*exp.amount*100)/100:0;
+        let cents=totalRatio>0?Math.round((s.ratio/totalRatio)*totalCents):0;
+        if(i===exp.splits.length-1&&totalRatio>0)cents=totalCents-usedCents;
+        usedCents+=cents;
+        const actualAmt=cents/100;
         if(m)body+=`<div class="flex gap-8 mb-12" style="align-items:center">${badgeHTML(m)}<input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${esc(actualAmt)}" data-ratio="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updateCustomSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${(CURRENCIES.find(c=>c.code===exp.currency)||CURRENCIES[0]).symbol}</span></div>`;
       });
     }
@@ -1222,7 +1236,7 @@ window.doFromCatDetailEdit=function(id){
   window.doEditExpense(id);
 };
 
-window.doMarkSettled=async function(from,to,amount,currency="TWD"){
+window.doMarkSettled=async function(from,to,amount){
   const id=genId(),date=Date.now();
   await saveTripData(td=>{
     assertMembersExist(td,[from,to]);
@@ -1230,8 +1244,9 @@ window.doMarkSettled=async function(from,to,amount,currency="TWD"){
     const match=current.find(tx=>tx.from===from&&tx.to===to&&Math.abs(tx.amount-amount)<=0.01);
     if(!match)throw new Error("帳務已變動，請重新整理後再結算");
     const rec={id,from,to,amount:match.amount,date};
-    const rate=(td.rates||DEFAULT_RATES)[currency];
-    if(currency!=="TWD"&&rate>0){rec.currency=currency;rec.origAmount=match.amount/rate;}
+    const currency=tripPinCurrency(td.expenses);
+    const rate=currency?(td.rates||DEFAULT_RATES)[currency]:0;
+    if(currency&&rate>0){rec.currency=currency;rec.origAmount=match.amount/rate;}
     return{...td,settlements:[...(td.settlements||[]),rec]};
   });
 };
@@ -1474,14 +1489,20 @@ function buildCustomInputs(keepTyped){
   const cr=document.getElementById("customRatios");
   if(!cr)return;
   const typed={};
-  if(keepTyped)cr.querySelectorAll("[data-ratio]").forEach(el=>{typed[el.dataset.ratio]=el.value});
+  if(keepTyped){
+    expState.typedSplit=expState.typedSplit||{};
+    cr.querySelectorAll("[data-ratio]").forEach(el=>{expState.typedSplit[el.dataset.ratio]=el.value});
+    Object.assign(typed,expState.typedSplit);
+  }else expState.typedSplit={};
   const members=STATE.tripData.members.filter(m=>expState.splitMembers[m.id]);
   const totalAmt=parseFloat(document.getElementById("costAmount")?.value)||0;
   const currency=document.getElementById("costCurrency")?.value||"TWD";
   const symbol=(CURRENCIES.find(c=>c.code===currency)||CURRENCIES[0]).symbol;
   // Even split rounded to cents; the last person takes the leftover cent so the total matches exactly.
-  const evenSplit=members.length>0?Math.floor((totalAmt/members.length)*100)/100:0;
-  const lastShare=Math.round((totalAmt-evenSplit*(members.length-1))*100)/100;
+  const totalCents=Math.round(totalAmt*100);
+  const evenCents=members.length>0?Math.floor(totalCents/members.length):0;
+  const evenSplit=evenCents/100;
+  const lastShare=(totalCents-evenCents*Math.max(members.length-1,0))/100;
   let h=`<p style="font-size:12px;color:var(--c-sub);margin-bottom:8px">直接輸入每個人應分擔的金額</p>`;
   members.forEach((m,i)=>{
     const color=getColor(m.name);
@@ -1527,7 +1548,7 @@ document.addEventListener("click",function(e){
     else if(action==="show-cat-detail")window.doShowCatDetail(actionEl.dataset.category,actionEl.dataset.memberId||null);
     else if(action==="show-member-detail")window.doShowMemberDetail(actionEl.dataset.memberId);
     else if(action==="edit-cat-expense")window.doFromCatDetailEdit(actionEl.dataset.id);
-    else if(action==="mark-settled")window.doMarkSettled(actionEl.dataset.from,actionEl.dataset.to,Number(actionEl.dataset.amount),actionEl.dataset.currency||"TWD");
+    else if(action==="mark-settled")window.doMarkSettled(actionEl.dataset.from,actionEl.dataset.to,Number(actionEl.dataset.amount));
     else if(action==="unmark-settled"&&!actionEl.disabled)window.doUnmarkSettled(actionEl.dataset.id);
     else if(action==="set-pay-account")window.setPayAcctType(actionEl.dataset.value||"");
     else if(action==="toggle-currency")window.doToggleAllowedCurrency(actionEl.dataset.code);
