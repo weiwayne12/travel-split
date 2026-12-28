@@ -1718,6 +1718,8 @@ function pasteFormatSpec(td){
 格式（每行一筆，TS| 開頭，共 8 欄）：
 TS|說明|金額|幣別|類別|日期(YYYY-MM-DD)|付款方式|分攤方式
 
+金額：一律只寫數字，不加千分位逗號、貨幣符號或單位（例：1200）
+
 付款方式：
   - 一人付全額：直接寫成員名（例：Wayne）
   - 多人各付：paid:成員1=金額1,成員2=金額2（金額加總須等於消費金額）
@@ -1731,14 +1733,21 @@ TS|說明|金額|幣別|類別|日期(YYYY-MM-DD)|付款方式|分攤方式
 // Reported as an error instead of being skipped, so no expense goes missing unnoticed.
 function looksLikeExpenseLine(l){return (l.match(/[|｜]/g)||[]).length>=7&&/(^|[^A-Za-z])TS\s*[|｜]/i.test(l)}
 
+// Strict on purpose: parseFloat("1,200") is 1 and parseFloat("100元") is 100, which would import wrong amounts.
+// Accepts plain numbers and correctly grouped thousands ("1,200"); anything else is NaN.
+function parseAmount(str){
+  const t=String(str).trim();
+  return /^(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(t)?Number(t.replace(/,/g,'')):NaN;
+}
+
 function parseExpenseLines(text,members,allowed=CURRENCIES.map(c=>c.code)){
   return text.split('\n').map(l=>l.trim()).filter(l=>l.startsWith('TS|')||looksLikeExpenseLine(l)).map(line=>{
     if(!line.startsWith('TS|'))return{ok:false,line,error:'開頭須為 TS|（前面不可有編號或符號，直線須用半形）'};
     const parts=line.split('|');
     if(parts.length<8)return{ok:false,line,error:'欄位不足（需 8 欄）'};
     const [,desc,amtStr,currency,category,date,paidByName,splitsStr]=parts;
-    const amount=parseFloat(amtStr);
-    if(!Number.isFinite(amount)||amount<=0)return{ok:false,line,error:'金額無效'};
+    const amount=parseAmount(amtStr);
+    if(!Number.isFinite(amount)||amount<=0)return{ok:false,line,error:`金額無效：${amtStr.trim()||'（空白）'}（須為大於 0 的純數字）`};
     const cur=currency.trim().toUpperCase();
     if(!CURRENCIES.find(c=>c.code===cur))return{ok:false,line,error:`不支援幣別：${cur}`};
     if(!allowed.includes(cur))return{ok:false,line,error:`本旅程未啟用幣別：${cur}`};
@@ -1752,9 +1761,9 @@ function parseExpenseLines(text,members,allowed=CURRENCIES.map(c=>c.code)){
       const pairs=paidByRaw.slice(5).split(',').map(p=>p.trim()).filter(Boolean);
       for(const pair of pairs){
         const eq=pair.lastIndexOf('=');
-        if(eq===-1)return{ok:false,line,error:`paid 格式錯誤：${pair}`};
+        if(eq===-1)return{ok:false,line,error:`paid 格式錯誤：${pair}（每人須為 成員=金額，金額不可加逗號）`};
         const n=pair.slice(0,eq).trim();
-        const a=parseFloat(pair.slice(eq+1));
+        const a=parseAmount(pair.slice(eq+1));
         if(!Number.isFinite(a)||a<=0)return{ok:false,line,error:`付款金額無效：${pair}`};
         const m=members.find(m=>m.name.trim().toLowerCase()===n.toLowerCase());
         if(!m)return{ok:false,line,error:`找不到成員：${n}`};
@@ -1781,9 +1790,9 @@ function parseExpenseLines(text,members,allowed=CURRENCIES.map(c=>c.code)){
       const pairs=sp.slice(7).split(',').map(p=>p.trim()).filter(Boolean);
       for(const pair of pairs){
         const eq=pair.lastIndexOf('=');
-        if(eq===-1)return{ok:false,line,error:`custom 格式錯誤：${pair}`};
+        if(eq===-1)return{ok:false,line,error:`custom 格式錯誤：${pair}（每人須為 成員=金額，金額不可加逗號）`};
         const n=pair.slice(0,eq).trim();
-        const ratio=parseFloat(pair.slice(eq+1));
+        const ratio=parseAmount(pair.slice(eq+1));
         if(!Number.isFinite(ratio)||ratio<=0)return{ok:false,line,error:`金額無效：${pair}`};
         const m=members.find(m=>m.name.trim().toLowerCase()===n.toLowerCase());
         if(!m)return{ok:false,line,error:`找不到成員：${n}`};
