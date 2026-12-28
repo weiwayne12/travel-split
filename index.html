@@ -2,11 +2,12 @@
 <html lang="zh-TW">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#e8735a">
 <title>WEIBEAR</title>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23e8735a' stroke='%232d2a26' stroke-width='6'/><text x='50' y='76' font-size='74' font-family='Arial Black,sans-serif' font-weight='900' fill='white' text-anchor='middle'>W</text></svg>">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
 <style>
@@ -150,14 +151,15 @@ window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
 let _lastHidden=0;
 document.addEventListener("visibilitychange",()=>{
   if(document.hidden)_lastHidden=Date.now();
-  else if(_lastHidden&&Date.now()-_lastHidden>20*60*1000)location.reload();
+  // Never while a form is open: the user may be back from an AI chat with half-entered data.
+  else if(_lastHidden&&Date.now()-_lastHidden>20*60*1000&&!document.querySelector(".modal-overlay.open,.landing-form input"))location.reload();
 });
 </script>
 
 <script type="module">
 // Firebase SDK
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.7.1/firebase-app.js";
-import { getFirestore, doc, getDoc, setDoc, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/11.7.1/firebase-firestore.js";
+import { getFirestore, doc, getDoc, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/11.7.1/firebase-firestore.js";
 
 // --- Firebase Config ---
 const firebaseConfig = {
@@ -206,10 +208,12 @@ function esc(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;"
 function getColor(name){return COLORS[Math.abs([...String(name||"?")].reduce((a,c)=>a+c.charCodeAt(0),0))%COLORS.length]}
 // Local calendar date. toISOString() is UTC, i.e. still yesterday before 08:00 in Taiwan.
 function today(){const d=new Date(),p=n=>String(n).padStart(2,"0");return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`}
+// First whole character; name[0] would cut an emoji in half
+function initial(name){return [...String(name||"?")][0]}
 function normName(name){return String(name??"").trim().toLowerCase()}
 // Format money: keep 2 decimals but trim trailing zeros (e.g. 100.00 -> 100, 1397.50 -> 1397.5)
 function fmtMoney(n){
-  const rounded=Math.round(n*100)/100;
+  const rounded=Math.round(n*100)/100||0; // "|| 0" turns -0 into 0
   return rounded.toLocaleString("en-US",{minimumFractionDigits:0,maximumFractionDigits:2});
 }
 // Convert a TWD amount to the trip's display currency
@@ -228,13 +232,24 @@ function displaySymbol(baseCurrency){
 function getMyTrips(){try{return JSON.parse(localStorage.getItem("my-trips"))||[]}catch{return[]}}
 function saveMyTrips(t){localStorage.setItem("my-trips",JSON.stringify(t))}
 
+// Batch text is kept as a draft per trip, so it survives reloads and iOS killing the app in the background.
+function pasteDraftKey(tripCode){return `paste-draft-${tripCode}`}
+function getPasteDraft(tripCode){return localStorage.getItem(pasteDraftKey(tripCode))||""}
+function setPasteDraft(tripCode,text){
+  try{text.trim()?localStorage.setItem(pasteDraftKey(tripCode),text):localStorage.removeItem(pasteDraftKey(tripCode))}catch{}
+}
+
+// Which trip/tab this session is on, so a reload returns there instead of the landing screen.
+function getActiveTrip(){try{return JSON.parse(sessionStorage.getItem("active-trip"))}catch{return null}}
+function setActiveTrip(v){try{v?sessionStorage.setItem("active-trip",JSON.stringify(v)):sessionStorage.removeItem("active-trip")}catch{}}
+
 // --- Personal payment account annotation (per device, per user, per expense) ---
 function payAccountKey(tripCode,memberId,expenseId){return `pay-account-${tripCode}-${memberId}-${expenseId}`}
 function getPayAccount(tripCode,memberId,expenseId){
   try{return JSON.parse(localStorage.getItem(payAccountKey(tripCode,memberId,expenseId)))||null}catch{return null}
 }
 function setPayAccount(tripCode,memberId,expenseId,data){
-  if(!data||(!data.type&&!data.note))localStorage.removeItem(payAccountKey(tripCode,memberId,expenseId));
+  if(!data||(!data.type&&!data.name&&!data.note))localStorage.removeItem(payAccountKey(tripCode,memberId,expenseId));
   else localStorage.setItem(payAccountKey(tripCode,memberId,expenseId),JSON.stringify(data));
 }
 
@@ -277,6 +292,18 @@ function assertCanRemoveMember(td,id){
   });
 }
 
+// Splits totalCents by ratio into whole cents that always add up exactly and are never negative
+// (largest-remainder method).
+function apportionCents(totalCents,ratios){
+  const sum=ratios.reduce((a,b)=>a+b,0);
+  if(!(sum>0))return ratios.map(()=>0);
+  const exact=ratios.map(r=>r/sum*totalCents);
+  const cents=exact.map(Math.floor);
+  let left=totalCents-cents.reduce((a,b)=>a+b,0);
+  exact.map((v,i)=>[v-cents[i],i]).sort((a,b)=>b[0]-a[0]).forEach(([,i])=>{if(left>0){cents[i]++;left--}});
+  return cents;
+}
+
 // --- Settlement ---
 function expRate(exp,rates){return exp.customRate||rates[exp.currency]||1}
 
@@ -311,8 +338,9 @@ function calcSettlement(members,expenses,rates,settlements){
     const amt=exp.amount*rate*sign;
     const sp=exp.splits.filter(s=>members.some(m=>m.id===s.memberId));
     if(!sp.length)return;
-    getPayments(exp).forEach(p=>{if(bal[p.memberId]!==undefined)bal[p.memberId]+=p.amount*rate*sign;});
     const tot=sp.reduce((s,x)=>s+x.ratio,0);
+    if(!(tot>0))return;
+    getPayments(exp).forEach(p=>{if(bal[p.memberId]!==undefined)bal[p.memberId]+=p.amount*rate*sign;});
     sp.forEach(s=>{bal[s.memberId]=(bal[s.memberId]||0)-amt*(s.ratio/tot)});
   });
   // Apply already-marked settlements (from pays to → from's debt decreases, to's credit decreases)
@@ -340,9 +368,10 @@ function perPersonCalc(members,expenses,rates){
     const rate=expRate(exp,rates);
     const sign=expSign(exp);
     const amt=exp.amount*rate*sign;
-    getPayments(exp).forEach(p=>{if(pp[p.memberId])pp[p.memberId].paid+=p.amount*rate*sign;});
     const sp=exp.splits.filter(s=>pp[s.memberId]);
     const tot=sp.reduce((s,x)=>s+x.ratio,0);
+    if(!(tot>0))return; // same rule as calcSettlement, so both views agree
+    getPayments(exp).forEach(p=>{if(pp[p.memberId])pp[p.memberId].paid+=p.amount*rate*sign;});
     sp.forEach(s=>{pp[s.memberId].owe+=amt*(s.ratio/tot)});
   });
   return pp;
@@ -360,6 +389,7 @@ function categoryBreakdown(members,expenses,rates){
     byCat[exp.category]=(byCat[exp.category]||0)+amt;
     const sp=exp.splits.filter(s=>byMember[s.memberId]);
     const tot=sp.reduce((s,x)=>s+x.ratio,0);
+    if(!(tot>0))return;
     sp.forEach(s=>{
       byMember[s.memberId][exp.category]=(byMember[s.memberId][exp.category]||0)+amt*(s.ratio/tot);
     });
@@ -374,6 +404,7 @@ let STATE={screen:"landing",tripCode:null,myMemberId:null,tripData:null,tab:"exp
 let unsubscribe=null;
 const migratingSettlementTrips=new Set();
 let refreshRatesModalOnSnapshot=false;
+let modalClearTimer=null;
 
 function setState(patch){
   Object.assign(STATE,patch);
@@ -385,12 +416,12 @@ function badgeHTML(member,opts={}){
   const color=getColor(name);
   const cls=opts.selected?"badge selected":"badge";
   const lg=opts.large?" badge-lg":"";
-  return `<div class="${cls}${lg}" style="--badge-color:${color}" ${opts.clickId?`data-click="${esc(opts.clickId)}"`:""}><span class="badge-avatar" style="background:${color}">${esc(name[0])}</span>${esc(name)}</div>`;
+  return `<div class="${cls}${lg}" style="--badge-color:${color}" ${opts.clickId?`data-click="${esc(opts.clickId)}"`:""}><span class="badge-avatar" style="background:${color}">${esc(initial(name))}</span>${esc(name)}</div>`;
 }
 
 // ===================== SCREENS =====================
 function renderLoading(){
-  app.innerHTML=`<div class="loading"><p>載入中...</p></div>`;
+  app.innerHTML=`<div class="loading"><p>載入中...</p>${STATE.tripCode?`<button class="back-btn" onclick="doLeave()">← 返回</button>`:""}</div>`;
 }
 
 function renderLanding(){
@@ -429,12 +460,16 @@ function renderLanding(){
     </div>`;
   }
   html+=`</div>`;
+  // Re-rendering for an error message must not wipe what was typed
+  const typed=[...app.querySelectorAll(".landing-form input")].map(el=>[el.id,el.value]);
   app.innerHTML=html;
+  typed.forEach(([id,v])=>{if($(id))$(id).value=v});
 }
 
 function renderTrip(){
   const {tripData:td,tab,myMemberId}=STATE;
   if(!td)return renderLoading();
+  setActiveTrip({code:STATE.tripCode,memberId:myMemberId,tab});
   const members=td.members||[];
   const expenses=td.expenses||[];
   const rates=td.rates||DEFAULT_RATES;
@@ -487,7 +522,7 @@ function renderTrip(){
       const isRefund=exp.category==="refund";
       const amtPrefix=isRefund?"+":"";
       const amtColor=isRefund?"color:var(--c-green)":"";
-      const convHTML=exp.currency!=="TWD"?`<div class="convert">≈ ${amtPrefix}${symbol}${fmtMoney(toDisplay(exp.amount*expRate(exp,rates),baseCurrency,rates))}</div>`:"";
+      const convHTML=exp.currency!==baseCurrency?`<div class="convert">≈ ${amtPrefix}${symbol}${fmtMoney(toDisplay(exp.amount*expRate(exp,rates),baseCurrency,rates))}</div>`:"";
       const rateTag=exp.customRate?`<span style="font-size:10px;color:var(--c-gold);margin-left:4px" title="自訂匯率 1${esc(exp.currency)}=${esc(exp.customRate)}TWD">📌</span>`:"";
       const payers=getPayments(exp);
       const isLoan=exp.category==="loan";
@@ -505,9 +540,9 @@ function renderTrip(){
       let payAcctTag="";
       if(iAmPayer){
         const acct=getPayAccount(STATE.tripCode,myMemberId,exp.id);
-        if(acct&&(acct.type||acct.note)){
+        if(acct){
           const accDef=PAY_ACCOUNTS.find(a=>a.id===acct.type);
-          const label=accDef?`${accDef.icon} ${acct.name||accDef.name}`:(acct.note?`📒 ${acct.note}`:"");
+          const label=accDef?`${accDef.icon} ${acct.name||accDef.name}`:(acct.name||acct.note?`📒 ${acct.name||acct.note}`:"");
           if(label)payAcctTag=`<span style="font-size:11px;color:var(--c-sub);margin-left:6px;background:var(--c-light);padding:2px 6px;border-radius:6px">${esc(label)}</span>`;
         }
       }
@@ -575,7 +610,7 @@ function renderTrip(){
         const expenseOwe=Object.values(byMember[m.id]||{}).reduce((sum,value)=>sum+value,0);
         html+=`<div class="settle-card">
           <h4 class="settle-title" style="display:flex;align-items:center;gap:6px;margin-bottom:10px">
-            <span class="badge-avatar" style="background:${color};width:22px;height:22px;font-size:11px">${esc(String(m.name||"?")[0])}</span>
+            <span class="badge-avatar" style="background:${color};width:22px;height:22px;font-size:11px">${esc(initial(m.name))}</span>
             ${esc(m.name)}${meTag}
           </h4>
           <div style="background:var(--c-light);border-radius:10px;padding:10px 14px;margin-bottom:10px;cursor:pointer" data-action="show-member-detail" data-member-id="${esc(m.id)}">
@@ -620,7 +655,7 @@ function renderTrip(){
         const net=toDisplay(netTWD,baseCurrency,rates);
         const cls=net>0.01?"net-positive":net<-0.01?"net-negative":"net-zero";
         const meTag=m.id===myMemberId?` <span style="font-size:9px;color:var(--c-primary)">我</span>`:"";
-        html+=`<div class="settle-row"><div class="flex gap-6" style="align-items:center">${badgeHTML(m)}${meTag}</div><span class="${cls}">${net>0?"+":""}${fmtMoney(net)} ${esc(baseCurrency)}</span></div>`;
+        html+=`<div class="settle-row"><div class="flex gap-6" style="align-items:center">${badgeHTML(m)}${meTag}</div><span class="${cls}">${Math.round(net*100)>0?"+":""}${fmtMoney(net)} ${esc(baseCurrency)}</span></div>`;
       });
       html+=`</div>`;
 
@@ -679,7 +714,7 @@ function renderModal(){
     body=`<div style="text-align:center">
       <p style="font-size:14px;color:#888">房間代碼</p>
       <div class="share-code">${esc(tripCode)}</div>
-      <button class="btn-primary" id="copyBtn" onclick="doCopy()">複製邀請訊息</button>
+      <button class="btn-primary" id="copyBtn" onclick="doCopy(event)">複製邀請訊息</button>
       <p style="font-size:12px;color:#bbb;margin-top:12px;line-height:1.6">會複製「網址＋代碼＋加入教學」，直接貼到 LINE 傳給旅伴即可</p>
     </div>`;
   }
@@ -751,7 +786,7 @@ function renderModal(){
     body+=`</div></div>
       <div><label class="label">說明</label><input autocomplete="off" class="input" id="costDesc" placeholder="例：午餐拉麵" value="${esc(exp?.description||"")}"></div>
       <div class="flex gap-8">
-        <div style="flex:1"><label class="label">金額</label><div class="amt-wrap"><input autocomplete="off" type="number" class="input" id="costAmount" placeholder="0" value="${esc(exp?.amount||"")}" inputmode="decimal"><button type="button" class="calc-btn" onclick="openCalc('costAmount')" title="計算機">🧮</button></div></div>
+        <div style="flex:1"><label class="label">金額</label><div class="amt-wrap"><input autocomplete="off" type="number" class="input" id="costAmount" placeholder="0" value="${esc(exp?.amount||"")}" inputmode="decimal" oninput="refreshExpenseSums()"><button type="button" class="calc-btn" onclick="openCalc('costAmount')" title="計算機">🧮</button></div></div>
         <div style="width:140px;flex-shrink:0"><label class="label">幣別</label><select class="input" id="costCurrency" style="appearance:auto;padding-left:10px;padding-right:6px" onchange="onExpCurrencyChange(this.value)">`;
     {const allowed=getAllowedCurrencies(td);CURRENCIES.filter(c=>allowed.includes(c.code)||c.code===curCurrency).forEach(c=>{body+=`<option value="${c.code}" ${c.code===curCurrency?"selected":""}>${c.symbol} ${c.code}</option>`;});}
     const tripRate=rates[curCurrency]||1;
@@ -787,7 +822,7 @@ function renderModal(){
         const pay=expPayments.find(p=>p.memberId===m.id);
         const v=pay?pay.amount:0;
         const color=getColor(m.name);
-        body+=`<div class="flex gap-8 mb-12" style="align-items:center"><div class="badge" style="--badge-color:${color}"><span class="badge-avatar" style="background:${color}">${esc(String(m.name||"?")[0])}</span>${esc(m.name)}</div><input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${esc(v)}" data-payment="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updatePaidSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${symPay}</span></div>`;
+        body+=`<div class="flex gap-8 mb-12" style="align-items:center"><div class="badge" style="--badge-color:${color}"><span class="badge-avatar" style="background:${color}">${esc(initial(m.name))}</span>${esc(m.name)}</div><input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${esc(v)}" data-payment="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updatePaidSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${symPay}</span></div>`;
       });
       body+=`<div id="paidSum" style="font-size:12px;color:var(--c-sub);text-align:right;margin-top:4px"></div>`;
     }
@@ -804,22 +839,18 @@ function renderModal(){
         <p style="font-size:12px;color:var(--c-sub);margin-bottom:8px">直接輸入每個人應分擔的金額</p>`;
     if(isCustom&&exp){
       // Show actual amounts (ratio is already in currency units when amounts entered directly)
-      const totalRatio=exp.splits.reduce((s,x)=>s+x.ratio,0);
-      const totalCents=Math.round(exp.amount*100);let usedCents=0;
+      const shares=apportionCents(Math.round(exp.amount*100),exp.splits.map(x=>x.ratio));
       exp.splits.forEach((s,i)=>{
         const m=members.find(x=>x.id===s.memberId);
-        let cents=totalRatio>0?Math.round((s.ratio/totalRatio)*totalCents):0;
-        if(i===exp.splits.length-1&&totalRatio>0)cents=totalCents-usedCents;
-        usedCents+=cents;
-        const actualAmt=cents/100;
+        const actualAmt=shares[i]/100;
         if(m)body+=`<div class="flex gap-8 mb-12" style="align-items:center">${badgeHTML(m)}<input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${esc(actualAmt)}" data-ratio="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updateCustomSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${(CURRENCIES.find(c=>c.code===exp.currency)||CURRENCIES[0]).symbol}</span></div>`;
       });
     }
     body+=`<div id="customSum" style="font-size:12px;color:var(--c-sub);text-align:right;margin-top:4px"></div></div>`;
 
-    // Personal pay account section — only show if current user is (or will be) a payer
+    // Personal pay account section — syncPayAcctSection() shows it only while the current user is a payer
     const myAcct=exp?getPayAccount(tripCode,STATE.myMemberId,exp.id):null;
-    body+=`<div style="border-top:2px dashed var(--c-ink);padding-top:14px;margin-top:4px">
+    body+=`<div id="payAcctSection" style="border-top:2px dashed var(--c-ink);padding-top:14px;margin-top:4px">
       <label class="label">💳 我的付款帳戶（只有自己看得到）</label>
       <p style="font-size:11px;color:var(--c-sub);margin-bottom:8px">記錄這筆是用哪個帳戶/卡片付的，旅伴看不到</p>
       <div class="flex flex-wrap gap-6 mb-8" id="payAcctArea">`;
@@ -908,7 +939,7 @@ function renderModal(){
           const sp=exp.splits;
           const tot=sp.reduce((s,x)=>s+x.ratio,0);
           const myS=sp.find(s=>s.memberId===cd.memberId);
-          if(myS){
+          if(myS&&tot>0){
             const myAmt=fullAmt*(myS.ratio/tot);
             myShareTotal+=myAmt;
             myShareLine=`<div style="font-size:11px;color:var(--c-primary);margin-top:2px">${sign<0?"分得":"分擔"} ${sym}${fmtMoney(toDisplay(Math.abs(myAmt),baseCur,rates))}</div>`;
@@ -930,7 +961,7 @@ function renderModal(){
             </div>
             <div style="text-align:right;flex-shrink:0">
               <div style="font-weight:700;font-size:15px;color:${col}">${pref}${cur.symbol}${fmtMoney(exp.amount)}</div>
-              ${exp.currency!=="TWD"?`<div style="font-size:11px;color:#bbb">≈ ${pref}${sym}${fmtMoney(toDisplay(Math.abs(fullAmt),baseCur,rates))}</div>`:""}
+              ${exp.currency!==baseCur?`<div style="font-size:11px;color:#bbb">≈ ${pref}${sym}${fmtMoney(toDisplay(Math.abs(fullAmt),baseCur,rates))}</div>`:""}
             </div>
           </div>
         </div>`;
@@ -938,7 +969,7 @@ function renderModal(){
       const footVal=focusMember?myShareTotal:total;
       body+=`<div style="border-top:1px solid var(--c-light);margin-top:8px;padding-top:12px;display:flex;justify-content:space-between;font-weight:700">
         <span>${focusMember?`${esc(focusMember.name)} ${allCats?"應負擔":(expSign(items[0])<0?"應分得":"應分擔")}`:"類別總計"}</span>
-        <span style="color:var(--c-primary)">${footVal<0?"+":""}${sym}${fmtMoney(toDisplay(Math.abs(footVal),baseCur,rates))}</span>
+        <span style="color:${footVal<0?"var(--c-green)":"var(--c-primary)"}">${footVal<0?"+":""}${sym}${fmtMoney(toDisplay(Math.abs(footVal),baseCur,rates))}</span>
       </div>`;
     }
     body+=`<button class="btn-primary mt-12" onclick="closeModal()">關閉</button></div>`;
@@ -960,7 +991,7 @@ function renderModal(){
 </div>
 <button class="btn-secondary mb-12" style="width:100%;font-size:13px" onclick="doCopyTemplate(event)">📄 複製 AI 提示範本</button>
 <label class="label">貼上 AI 回傳的結果</label>
-<textarea class="paste-textarea" id="pasteInput" placeholder="TS|午餐拉麵|1200|TWD|food|2026-04-25|Wayne|equal:Wayne,Alice&#10;TS|計程車|800|TWD|transport|2026-04-25|Alice|custom:Wayne=400,Alice=400&#10;TS|聚餐|150|TWD|food|2026-04-26|paid:Wayne=100,Lina=50|custom:Wayne=80,Lina=70" oninput="renderPastePreview()"></textarea>
+<textarea class="paste-textarea" id="pasteInput" placeholder="TS|午餐拉麵|1200|TWD|food|2026-04-25|Wayne|equal:Wayne,Alice&#10;TS|計程車|800|TWD|transport|2026-04-25|Alice|custom:Wayne=400,Alice=400&#10;TS|聚餐|150|TWD|food|2026-04-26|paid:Wayne=100,Lina=50|custom:Wayne=80,Lina=70" oninput="doPasteInput(this.value)">${esc(getPasteDraft(tripCode))}</textarea>
 <div class="paste-preview" id="pastePreview"></div>
 <div id="pasteErrBox" style="display:none">
   <button class="btn-secondary mt-12" style="width:100%;font-size:13px" onclick="doCopyPasteErrors(event)">📋 複製錯誤問題給 AI</button>
@@ -974,6 +1005,7 @@ function renderModal(){
   }
 
   // Render modal overlay
+  clearTimeout(modalClearTimer);
   let overlay=document.querySelector(".modal-overlay");
   if(!overlay){
     overlay=document.createElement("div");
@@ -982,7 +1014,9 @@ function renderModal(){
     document.body.appendChild(overlay);
   }
   overlay.innerHTML=`<div class="modal"><div class="modal-header"><h3>${esc(title)}</h3><button class="modal-close" onclick="closeModal()">✕</button></div><div class="modal-body">${body}</div></div>`;
-  requestAnimationFrame(()=>overlay.classList.add("open"));
+  requestAnimationFrame(()=>{if(STATE.modal)overlay.classList.add("open")});
+  if(modal==="paste")renderPastePreview();
+  if(modal==="expense"){refreshExpenseSums();syncPayAcctSection()}
 }
 
 // ===================== RENDER =====================
@@ -1007,11 +1041,16 @@ window.doCreate=async function(){
   const name=$("tripName")?.value?.trim();
   const myName=$("myName")?.value?.trim();
   if(!name||!myName){setState({error:"請填寫旅程名稱和你的暱稱"});return}
-  const code=genCode();
   const memberId=genId();
-  const tripData={name,code,members:[{id:memberId,name:myName}],expenses:[],rates:DEFAULT_RATES,createdAt:Date.now()};
+  const base={name,members:[{id:memberId,name:myName}],expenses:[],rates:DEFAULT_RATES,createdAt:Date.now()};
   try{
-    await setDoc(doc(db,"trips",code),tripData);
+    let code;
+    do{code=genCode()}while(!(await runTransaction(db,async transaction=>{
+      const ref=doc(db,"trips",code);
+      if((await transaction.get(ref)).exists())return false; // code taken: never overwrite someone's trip
+      transaction.set(ref,{...base,code});
+      return true;
+    })));
     const trips=getMyTrips();trips.push({code,name,myMemberId:memberId});saveMyTrips(trips);
     enterTrip(code,memberId);
   }catch(e){setState({error:e.message||"建立旅程失敗，請稍後再試"})}
@@ -1049,12 +1088,13 @@ window.doRejoin=async function(code,memberId){
 window.doDeleteTrip=function(code){
   if(!confirm("確定要從列表移除？"))return;
   saveMyTrips(getMyTrips().filter(t=>t.code!==code));
+  setPasteDraft(code,"");
   setState({});
 };
 
 // ── Calculator keypad for amount fields ──
 let calcTarget=null,calcExpr="";
-const CALC_OPS="+−×÷";
+const CALC_OPS="+−×÷",CALC_MAX=1e12;
 function calcEval(expr){
   // Evaluates "12+3×4" with × ÷ before + −; ignores a trailing operator
   const e=expr.replace(/[+−×÷]$/,"");
@@ -1076,7 +1116,7 @@ function calcEval(expr){
 function calcRender(){
   const v=calcEval(calcExpr);
   $("calcExpr").textContent=calcExpr||"0";
-  $("calcResult").textContent=v===null?"":Number.isNaN(v)?"不能除以 0":"= "+v.toLocaleString("en-US",{maximumFractionDigits:2});
+  $("calcResult").textContent=v===null?"":Number.isNaN(v)?"不能除以 0":Math.abs(v)>CALC_MAX?"數字過大":"= "+v.toLocaleString("en-US",{maximumFractionDigits:2});
   $("calcMsg").textContent="";
 }
 window.openCalc=function(id){
@@ -1107,6 +1147,7 @@ window.calcPress=function(k){
     const v=calcEval(calcExpr);
     if(v===null){closeCalc();return}
     if(Number.isNaN(v)){$("calcMsg").textContent="不能除以 0";return}
+    if(v>CALC_MAX){$("calcMsg").textContent="數字過大";return}
     if(v<0){$("calcMsg").textContent="金額不能是負數";return}
     calcTarget.value=String(v);
     calcTarget.dispatchEvent(new Event("input",{bubbles:true}));
@@ -1139,15 +1180,19 @@ window.doForceReload=function(){
 window.doLeave=function(){
   if(unsubscribe){unsubscribe();unsubscribe=null}
   refreshRatesModalOnSnapshot=false;
+  setActiveTrip(null);
   setState({screen:"landing",tripCode:null,tripData:null,landingMode:null,modal:null});
 };
 
-function enterTrip(code,memberId){
+function enterTrip(code,memberId,tab="expenses"){
   if(unsubscribe){unsubscribe();unsubscribe=null}
   refreshRatesModalOnSnapshot=false;
-  STATE.tripCode=code;STATE.myMemberId=memberId;STATE.screen="trip";STATE.tab="expenses";STATE.modal=null;STATE.editExpense=null;
+  STATE.tripCode=code;STATE.myMemberId=memberId;STATE.screen="trip";STATE.tab=tab;STATE.modal=null;STATE.editExpense=null;
   unsubscribe=onSnapshot(doc(db,"trips",code),(snap)=>{
-    if(!snap.exists())return;
+    if(!snap.exists()){
+      if(!STATE.tripData&&!snap.metadata?.fromCache){doLeave();setState({error:"此旅程已不存在"})}
+      return;
+    }
     const td=snap.data();
     setState({tripData:td});
     if(refreshRatesModalOnSnapshot){
@@ -1207,7 +1252,8 @@ window.closeModal=function(){
   STATE.modal=null;STATE.editExpense=null;
   if(overlay){
     overlay.classList.remove("open");
-    setTimeout(()=>{if(overlay.parentNode)overlay.innerHTML=""},200);
+    clearTimeout(modalClearTimer);
+    modalClearTimer=setTimeout(()=>{overlay.innerHTML=""},200);
   }
   // Firestore data itself is refreshed only by onSnapshot; this just closes the UI.
   render();
@@ -1251,15 +1297,13 @@ window.doUnmarkSettled=async function(id){
   await saveTripData(td=>({...td,settlements:(td.settlements||[]).filter(s=>s.id!==id)}));
 };
 
-window.doCopy=function(){
+window.doCopy=function(ev){
   const msg=`一起用「旅伴分帳」記帳吧！
 1. 打開 https://weiwayne12.github.io/travel-split/
 2. 點「加入旅程」，輸入代碼：${STATE.tripCode}
 建議把網頁加到手機主畫面，當 App 用更方便，教學看這裡：
 https://weiwayne12.github.io/travel-split/guide.html`;
-  navigator.clipboard?.writeText(msg).then(()=>{
-    const btn=$("copyBtn");if(btn){btn.textContent="✓ 已複製";btn.style.background="#6dbf67";setTimeout(()=>{btn.textContent="複製邀請訊息";btn.style.background=""},2000)}
-  });
+  copyWithFeedback(ev.currentTarget,msg,"✓ 已複製");
 };
 
 window.doAddMember=async function(){
@@ -1345,6 +1389,14 @@ window.doSetBaseCurrency=function(code){
 // --- Expense modal state ---
 let expState={category:"food",paidBy:"",splitMembers:{},splitMode:"equal",customRatios:{},useCustomRate:false,payMode:"single",payments:{},payAcctType:""};
 
+// Account notes are only saved when I am a payer, so hide the fields otherwise instead of dropping the input.
+function syncPayAcctSection(){
+  const sec=$("payAcctSection");if(!sec)return;
+  const mine=[...document.querySelectorAll("[data-payment]")].find(el=>el.dataset.payment===STATE.myMemberId);
+  const iAmPayer=expState.payMode==="multi"?parseFloat(mine?.value)>0:expState.paidBy===STATE.myMemberId;
+  sec.style.display=iAmPayer?"":"none";
+}
+
 window.setPayAcctType=function(type){
   expState.payAcctType=type;
   document.querySelectorAll("#payAcctArea .pill").forEach(el=>{
@@ -1367,7 +1419,8 @@ window.doAddLoan=function(){
   const members=STATE.tripData.members;
   if(members.length<2){alert("請先新增至少 2 位旅伴");setState({tab:"members"});return}
   STATE.editExpense=null;
-  STATE.loanForm={lender:STATE.myMemberId||members[0].id,borrower:members.find(m=>m.id!==STATE.myMemberId)?.id||members[1]?.id||"",amount:"",currency:"TWD",date:today(),note:"",customRate:null,useCustomRate:false};
+  const lender=defaultPayerId(members);
+  STATE.loanForm={lender,borrower:members.find(m=>m.id!==lender)?.id||"",amount:"",currency:"TWD",date:today(),note:"",customRate:null,useCustomRate:false};
   openModal("loan");
 };
 
@@ -1428,9 +1481,15 @@ window.onExpCurrencyChange=function(code){
   // Refresh currency symbols in multi-pay and custom-split sections
   const symbol=(CURRENCIES.find(c=>c.code===code)||CURRENCIES[0]).symbol;
   document.querySelectorAll("[data-cur-symbol]").forEach(el=>{el.textContent=symbol});
+  refreshExpenseSums();
 };
 
 window.setPayMode=function(mode){
+  if(mode==="single"){
+    // Remember a genuine multi-payer entry so switching back does not discard it
+    const typed=[...document.querySelectorAll("[data-payment]")].map(el=>[el.dataset.payment,parseFloat(el.value)||0]);
+    if(typed.filter(([,v])=>v>0).length>1)expState.payments=Object.fromEntries(typed);
+  }
   expState.payMode=mode;
   document.getElementById("paySingle")?.classList.toggle("active",mode==="single");
   document.getElementById("payMulti")?.classList.toggle("active",mode==="multi");
@@ -1443,21 +1502,26 @@ window.setPayMode=function(mode){
     const totalAmt=parseFloat(document.getElementById("costAmount")?.value)||0;
     const currency=document.getElementById("costCurrency")?.value||"TWD";
     const symbol=(CURRENCIES.find(c=>c.code===currency)||CURRENCIES[0]).symbol;
-    // Default: put full amount on the previously-selected single payer
+    // Reuse an earlier multi-payer entry; otherwise put the full amount on the currently selected payer
+    const hasMulti=Object.values(expState.payments).filter(v=>v>0).length>1;
     const defaults={};
-    members.forEach(m=>{defaults[m.id]=expState.payments[m.id]??(m.id===expState.paidBy?totalAmt:0)});
+    members.forEach(m=>{defaults[m.id]=hasMulti?(expState.payments[m.id]||0):(m.id===expState.paidBy?totalAmt:0)});
     let h=`<p style="font-size:12px;color:var(--c-sub);margin-bottom:8px">輸入每位旅伴的付款金額（沒付的留 0）</p>`;
     members.forEach(m=>{
       const color=getColor(m.name);
-      h+=`<div class="flex gap-8 mb-12" style="align-items:center"><div class="badge" style="--badge-color:${color}"><span class="badge-avatar" style="background:${color}">${esc(String(m.name||"?")[0])}</span>${esc(m.name)}</div><input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${esc(defaults[m.id])}" data-payment="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updatePaidSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${symbol}</span></div>`;
+      h+=`<div class="flex gap-8 mb-12" style="align-items:center"><div class="badge" style="--badge-color:${color}"><span class="badge-avatar" style="background:${color}">${esc(initial(m.name))}</span>${esc(m.name)}</div><input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${esc(defaults[m.id])}" data-payment="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updatePaidSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${symbol}</span></div>`;
     });
     h+=`<div id="paidSum" style="font-size:12px;color:var(--c-sub);text-align:right;margin-top:4px"></div>`;
     multi.innerHTML=h;
     updatePaidSum();
   }
+  syncPayAcctSection();
 };
 
+window.refreshExpenseSums=function(){updatePaidSum();updateCustomSum()};
+
 window.updatePaidSum=function(){
+  syncPayAcctSection();
   const totalAmt=parseFloat(document.getElementById("costAmount")?.value)||0;
   const currency=document.getElementById("costCurrency")?.value||"TWD";
   const symbol=(CURRENCIES.find(c=>c.code===currency)||CURRENCIES[0]).symbol;
@@ -1505,7 +1569,7 @@ function buildCustomInputs(keepTyped){
   members.forEach((m,i)=>{
     const color=getColor(m.name);
     const val=keepTyped&&typed[m.id]!==undefined?typed[m.id]:(keepTyped?0:(i===members.length-1?lastShare:evenSplit));
-    h+=`<div class="flex gap-8 mb-12" style="align-items:center"><div class="badge" style="--badge-color:${color}"><span class="badge-avatar" style="background:${color}">${esc(String(m.name||"?")[0])}</span>${esc(m.name)}</div><input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${esc(val)}" data-ratio="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updateCustomSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${symbol}</span></div>`;
+    h+=`<div class="flex gap-8 mb-12" style="align-items:center"><div class="badge" style="--badge-color:${color}"><span class="badge-avatar" style="background:${color}">${esc(initial(m.name))}</span>${esc(m.name)}</div><input autocomplete="off" type="number" class="input" style="flex:1;max-width:120px" value="${esc(val)}" data-ratio="${esc(m.id)}" inputmode="decimal" placeholder="0" oninput="updateCustomSum()"><span style="font-size:12px;color:var(--c-sub)" data-cur-symbol>${symbol}</span></div>`;
   });
   h+=`<div id="customSum" style="font-size:12px;color:var(--c-sub);text-align:right;margin-top:4px"></div>`;
   cr.innerHTML=h;
@@ -1562,6 +1626,7 @@ document.addEventListener("click",function(e){
     document.querySelectorAll("#paidByArea [data-click]").forEach(b=>{
       b.classList.toggle("selected",b===el);
     });
+    syncPayAcctSection();
   }
   if(click.startsWith("split-")){
     const mid=click.slice(6);
@@ -1650,6 +1715,7 @@ window.doSaveExpense=async function(){
       const v=parseFloat(el.value)||0;
       if(v>0)payments.push({memberId:el.dataset.payment,amount:v});
     });
+    if([...document.querySelectorAll("[data-payment]")].some(el=>parseFloat(el.value)<0)){alert("付款金額不可為負數");return}
     if(!payments.length){alert("請輸入至少一位付款人的金額");return}
     const sum=payments.reduce((s,p)=>s+p.amount,0);
     if(Math.abs(sum-amount)>0.01){alert(`付款金額合計 ${sum} 不等於消費金額 ${amount}`);return}
@@ -1795,7 +1861,7 @@ function parseExpenseLines(text,members,allowed=CURRENCIES.map(c=>c.code)){
     }
     const sp=splitsStr.trim();
     let splits=[];
-    if(sp.startsWith('equal:')){
+    if(sp.toLowerCase().startsWith('equal:')){
       const names=sp.slice(6).split(',').map(n=>n.trim()).filter(Boolean);
       for(const n of names){
         const {m,error}=lookup(n);
@@ -1803,7 +1869,7 @@ function parseExpenseLines(text,members,allowed=CURRENCIES.map(c=>c.code)){
         if(splits.some(x=>x.memberId===m.id))return{ok:false,line,error:`分攤方式重複列出同一人：${n}`};
         splits.push({memberId:m.id,ratio:1});
       }
-    }else if(sp.startsWith('custom:')){
+    }else if(sp.toLowerCase().startsWith('custom:')){
       const pairs=sp.slice(7).split(',').map(p=>p.trim()).filter(Boolean);
       for(const pair of pairs){
         const eq=pair.lastIndexOf('=');
@@ -1827,6 +1893,8 @@ function parseExpenseLines(text,members,allowed=CURRENCIES.map(c=>c.code)){
 }
 
 const PASTE_NO_ROWS='找不到 TS| 開頭的消費資料';
+
+window.doPasteInput=function(text){setPasteDraft(STATE.tripCode,text);renderPastePreview()};
 
 window.renderPastePreview=function(){
   const text=document.getElementById('pasteInput')?.value||'';
@@ -1874,9 +1942,11 @@ async function copyWithFeedback(btn,text,doneText){
   }
   if(!ok){alert('無法自動複製，請改用 Safari 或 Chrome 開啟後再試');return}
   btn.dataset.label??=btn.textContent;
-  btn.textContent=doneText;btn.style.color='var(--c-green)';
+  // Filled buttons have white text, so tint the background instead
+  const prop=btn.classList.contains('btn-primary')?'background':'color';
+  btn.textContent=doneText;btn.style[prop]='var(--c-green)';
   clearTimeout(btn._copyTimer);
-  btn._copyTimer=setTimeout(()=>{btn.textContent=btn.dataset.label;btn.style.color=''},3000);
+  btn._copyTimer=setTimeout(()=>{btn.textContent=btn.dataset.label;btn.style[prop]=''},3000);
 }
 
 window.doCopyTemplate=function(ev){
@@ -1924,6 +1994,7 @@ window.doConfirmPaste=async function(){
     toAdd.forEach(exp=>assertExpenseWrite(td,exp));
     return{...td,expenses:[...td.expenses,...toAdd]};
   })))return;
+  setPasteDraft(STATE.tripCode,'');
   closeModal();
   setState({tab:'expenses'});
   alert(`✓ 已新增 ${toAdd.length} 筆消費`);
@@ -1943,7 +2014,9 @@ let submitting=false;
 });
 
 // ===================== INIT =====================
-render();
+const lastActive=getActiveTrip();
+if(lastActive&&getMyTrips().some(t=>t.code===lastActive.code))enterTrip(lastActive.code,lastActive.memberId,lastActive.tab);
+else render();
 </script>
 </body>
 </html>

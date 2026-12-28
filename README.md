@@ -38,6 +38,7 @@
 
 - `index.html` — App 主程式
 - `guide.html` — 使用說明書
+- `apple-touch-icon.png` — 手機桌面圖示
 
 ## 批次匯入格式
 

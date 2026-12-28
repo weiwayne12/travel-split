@@ -47,8 +47,8 @@ ol li strong{color:#e8735a}
   <p style="font-size:16px;color:#888;margin-bottom:16px">這樣以後點桌面圖示就能用，跟一般 App 一樣</p>
 
   <div class="tab-box">
-    <div class="tab active" onclick="showTab('ios')">🍎 iPhone</div>
-    <div class="tab" onclick="showTab('android')">🤖 安卓手機</div>
+    <div class="tab active" onclick="showTab('ios',this)">🍎 iPhone</div>
+    <div class="tab" onclick="showTab('android',this)">🤖 安卓手機</div>
   </div>
 
   <div id="ios" class="platform-content active">
@@ -58,7 +58,7 @@ ol li strong{color:#e8735a}
       <li>往下滑，找到 <strong>「加入主畫面」</strong>，點下去</li>
       <li>右上角點 <strong>「加入」</strong></li>
     </ol>
-    <div class="note">完成後桌面就會出現一個 ✈️ 圖示，下次點它就能直接用</div>
+    <div class="note">完成後桌面就會出現一個橘色的 <strong>W</strong> 圖示（WEIBEAR），下次點它就能直接用</div>
   </div>
 
   <div id="android" class="platform-content">
@@ -68,7 +68,7 @@ ol li strong{color:#e8735a}
       <li>找到 <strong>「加到主畫面」</strong> 或 <strong>「安裝應用程式」</strong>，點下去</li>
       <li>點 <strong>「安裝」</strong> 或 <strong>「新增」</strong></li>
     </ol>
-    <div class="note">完成後桌面就會出現一個 ✈️ 圖示，下次點它就能直接用</div>
+    <div class="note">完成後桌面就會出現一個橘色的 <strong>W</strong> 圖示（WEIBEAR），下次點它就能直接用</div>
   </div>
 </div>
 
@@ -76,18 +76,18 @@ ol li strong{color:#e8735a}
   <div class="section-title"><span class="num">2</span>加入旅程</div>
   <ol>
     <li>打開 App</li>
-    <li>點 <strong>「🔗 加入旅程」</strong></li>
+    <li>點 <strong>「加入旅程」</strong></li>
     <li>輸入家人給你的 <strong>6 碼代碼</strong></li>
     <li>輸入你的名字（例如「媽媽」、「阿明」）</li>
     <li>點 <strong>「加入旅程」</strong></li>
   </ol>
-  <div class="note">第一次加入後，下次打開 App 就會自動進去，不用再輸入代碼</div>
+  <div class="note">第一次加入後，下次打開 App 點首頁<strong>「最近的旅程」</strong>就能進去，不用再輸入代碼</div>
 </div>
 
 <div class="section">
   <div class="section-title"><span class="num">3</span>記一筆帳</div>
   <ol>
-    <li>點 <strong>「💰 消費」</strong> 那一頁</li>
+    <li>點 <strong>「消費」</strong> 那一頁</li>
     <li>點橘色的 <strong>「+ 新增消費」</strong> 大按鈕</li>
     <li>選類別（吃飯、交通、住宿…）</li>
     <li>輸入金額和幣別（在國外記得改幣別）</li>
@@ -103,14 +103,14 @@ ol li strong{color:#e8735a}
   <div class="note">記錯了？點那筆帳就能修改或刪除</div>
   <div class="note">付款金額或分攤金額加總若不等於消費金額，會跳出提示，避免算錯</div>
   <div class="note">想留筆記？每筆消費都有<strong>「備註」</strong>欄位，可寫額外要記錄的事項</div>
-  <div class="note">想記自己用哪張卡付的？最下面的 <strong>「💳 我的付款帳戶」</strong>只有自己看得到（現金 / 信用卡 / 自訂卡片名）</div>
+  <div class="note">想記自己用哪張卡付的？最下面的 <strong>「💳 我的付款帳戶」</strong>只有自己看得到（現金 / 信用卡 / 自訂卡片名），付款人包含自己時才會出現</div>
 </div>
 
 <div class="section">
   <div class="section-title"><span class="num">3.5</span>純借錢給旅伴 🤝</div>
   <p style="font-size:16px;color:#888;margin-bottom:12px">不是消費、單純現金借款（例：A 先借 B 1000 元）也能記</p>
   <ol>
-    <li>消費頁點 <strong>「🤝 借款」</strong> 按鈕</li>
+    <li>消費頁點 <strong>「借款」</strong> 按鈕</li>
     <li>選 <strong>出借人</strong>（誰把錢借出去）和 <strong>借款人</strong>（誰收到錢）</li>
     <li>輸入金額、幣別、日期、備註</li>
     <li>點 <strong>「新增借款」</strong></li>
@@ -121,7 +121,7 @@ ol li strong{color:#e8735a}
 <div class="section">
   <div class="section-title"><span class="num">4</span>看誰該付誰多少</div>
   <ol>
-    <li>點 <strong>「🤝 結算」</strong> 那一頁</li>
+    <li>點 <strong>「結算」</strong> 那一頁</li>
     <li>上半部會顯示<strong>每個人的收支</strong></li>
     <li>下半部會顯示 <strong>「誰要轉帳給誰多少錢」</strong></li>
     <li>照著轉帳就好，不用自己算</li>
@@ -144,7 +144,7 @@ ol li strong{color:#e8735a}
   <p style="font-size:16px;color:#666;margin-bottom:14px">A：完全免費。</p>
 
   <p style="font-size:18px;font-weight:700;margin-bottom:6px">Q：忘記代碼怎麼辦？</p>
-  <p style="font-size:16px;color:#666">A：請建立旅程的人打開 App，點右上角「📤 邀請」就能看到代碼。</p>
+  <p style="font-size:16px;color:#666">A：請建立旅程的人打開 App，點右上角「邀請」就能看到代碼。</p>
 </div>
 
 <p style="text-align:center;color:#bbb;font-size:14px;margin-top:24px">祝旅途愉快 🌍</p>
@@ -152,10 +152,10 @@ ol li strong{color:#e8735a}
 </div>
 
 <script>
-function showTab(id){
+function showTab(id,tab){
   document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
   document.querySelectorAll('.platform-content').forEach(c=>c.classList.remove('active'));
-  event.target.classList.add('active');
+  tab.classList.add('active');
   document.getElementById(id).classList.add('active');
 }
 </script>
