@@ -129,6 +129,7 @@ input,select,button{font-family:var(--font);outline:none}
 
 /* Paste batch */
 .paste-btn{flex-shrink:0;padding:14px 16px;font-size:14px;cursor:pointer;white-space:nowrap}.paste-textarea{min-height:130px;padding:12px;font-size:12px;font-family:monospace;resize:vertical;line-height:1.5}
+body.submitting .btn-primary{opacity:.55;pointer-events:none}
 .paste-preview{margin-top:10px;max-height:180px;overflow-y:auto}
 .paste-row{font-size:13px;padding:6px 10px;border-radius:8px;margin-bottom:4px;display:flex;align-items:flex-start;gap:6px;line-height:1.4;word-break:break-all}
 .paste-ok{background:#f0fff4;color:#2d5a27;border:2px solid var(--c-green);border-radius:6px}.paste-err{background:#fff0f0;color:#8b2020;border:2px solid var(--c-danger);border-radius:6px}
@@ -203,7 +204,9 @@ function genId(){return Date.now().toString(36)+Math.random().toString(36).slice
 function genCode(){const c="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";let r="";for(let i=0;i<6;i++)r+=c[Math.floor(Math.random()*c.length)];return r}
 function esc(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function getColor(name){return COLORS[Math.abs([...String(name||"?")].reduce((a,c)=>a+c.charCodeAt(0),0))%COLORS.length]}
-function today(){return new Date().toISOString().slice(0,10)}
+// Local calendar date. toISOString() is UTC, i.e. still yesterday before 08:00 in Taiwan.
+function today(){const d=new Date(),p=n=>String(n).padStart(2,"0");return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`}
+function normName(name){return String(name??"").trim().toLowerCase()}
 // Format money: keep 2 decimals but trim trailing zeros (e.g. 100.00 -> 100, 1397.50 -> 1397.5)
 function fmtMoney(n){
   const rounded=Math.round(n*100)/100;
@@ -607,7 +610,7 @@ function renderTrip(){
   if(tab==="settle"){
     if(members.length<2){
       html+=`<div class="empty"><div class="empty-icon">🤝</div><p>至少需要 2 位旅伴才能結算</p></div>`;
-    }else if(!expenses.length){
+    }else if(!expenses.length&&!settledList.length){
       html+=`<div class="empty"><div class="empty-icon">📊</div><p>尚無消費紀錄</p></div>`;
     }else{
       html+=`<div class="settle-card"><h4 class="settle-title">每人收支</h4>`;
@@ -1025,7 +1028,7 @@ window.doJoin=async function(){
       const snap=await transaction.get(ref);
       if(!snap.exists())throw new Error("找不到此旅程，請確認代碼是否正確");
       const data=snap.data();
-      const existing=(data.members||[]).find(m=>m.name===myName);
+      const existing=(data.members||[]).find(m=>m.name===myName)||(data.members||[]).find(m=>normName(m.name)===normName(myName));
       if(existing)return{memberId:existing.id,tripName:data.name};
       transaction.set(ref,{...data,members:[...(data.members||[]),{id:memberId,name:myName}]});
       return{memberId,tripName:data.name};
@@ -1263,7 +1266,10 @@ window.doAddMember=async function(){
   const name=$("newMemberName")?.value?.trim();
   if(!name)return;
   const id=genId();
-  if(!(await saveTripData(td=>({...td,members:[...td.members,{id,name}]}))))return;
+  if(!(await saveTripData(td=>{
+    if(td.members.some(m=>normName(m.name)===normName(name)))throw new Error(`已有同名旅伴「${name}」，請換個名字以便區分`);
+    return{...td,members:[...td.members,{id,name}]};
+  })))return;
   closeModal();
 };
 
@@ -1718,7 +1724,9 @@ function pasteFormatSpec(td){
 格式（每行一筆，TS| 開頭，共 8 欄）：
 TS|說明|金額|幣別|類別|日期(YYYY-MM-DD)|付款方式|分攤方式
 
+說明：文字中不可使用 | 符號
 金額：一律只寫數字，不加千分位逗號、貨幣符號或單位（例：1200）
+成員：同一筆的付款方式、分攤方式中，每人各只能出現一次
 
 付款方式：
   - 一人付全額：直接寫成員名（例：Wayne）
@@ -1741,10 +1749,17 @@ function parseAmount(str){
 }
 
 function parseExpenseLines(text,members,allowed=CURRENCIES.map(c=>c.code)){
+  const lookup=n=>{
+    const hits=members.filter(m=>normName(m.name)===normName(n));
+    if(hits.length===1)return{m:hits[0]};
+    return{error:hits.length?`有 ${hits.length} 位同名旅伴：${n}（無法判斷是哪一位，請改用手動新增）`:`找不到成員：${n}`};
+  };
   return text.split('\n').map(l=>l.trim()).filter(l=>l.startsWith('TS|')||looksLikeExpenseLine(l)).map(line=>{
     if(!line.startsWith('TS|'))return{ok:false,line,error:'開頭須為 TS|（前面不可有編號或符號，直線須用半形）'};
     const parts=line.split('|');
+    if(parts.length===9&&!parts[8].trim())parts.pop(); // harmless trailing "|"
     if(parts.length<8)return{ok:false,line,error:'欄位不足（需 8 欄）'};
+    if(parts.length>8)return{ok:false,line,error:`欄位過多（有 ${parts.length} 欄，需 8 欄；說明文字不可使用 | 符號）`};
     const [,desc,amtStr,currency,category,date,paidByName,splitsStr]=parts;
     const amount=parseAmount(amtStr);
     if(!Number.isFinite(amount)||amount<=0)return{ok:false,line,error:`金額無效：${amtStr.trim()||'（空白）'}（須為大於 0 的純數字）`};
@@ -1765,16 +1780,17 @@ function parseExpenseLines(text,members,allowed=CURRENCIES.map(c=>c.code)){
         const n=pair.slice(0,eq).trim();
         const a=parseAmount(pair.slice(eq+1));
         if(!Number.isFinite(a)||a<=0)return{ok:false,line,error:`付款金額無效：${pair}`};
-        const m=members.find(m=>m.name.trim().toLowerCase()===n.toLowerCase());
-        if(!m)return{ok:false,line,error:`找不到成員：${n}`};
+        const {m,error}=lookup(n);
+        if(error)return{ok:false,line,error};
+        if(payments.some(p=>p.memberId===m.id))return{ok:false,line,error:`付款方式重複列出同一人：${n}`};
         payments.push({memberId:m.id,amount:a});
       }
       if(!payments.length)return{ok:false,line,error:'paid 內容為空'};
       const psum=payments.reduce((s,p)=>s+p.amount,0);
       if(Math.abs(psum-amount)>0.01)return{ok:false,line,error:`付款合計 ${psum} ≠ 金額 ${amount}`};
     }else{
-      const paidByMember=members.find(m=>m.name.trim().toLowerCase()===paidByRaw.toLowerCase());
-      if(!paidByMember)return{ok:false,line,error:`找不到成員：${paidByRaw}`};
+      const {m:paidByMember,error}=lookup(paidByRaw);
+      if(error)return{ok:false,line,error};
       payments=[{memberId:paidByMember.id,amount}];
     }
     const sp=splitsStr.trim();
@@ -1782,8 +1798,9 @@ function parseExpenseLines(text,members,allowed=CURRENCIES.map(c=>c.code)){
     if(sp.startsWith('equal:')){
       const names=sp.slice(6).split(',').map(n=>n.trim()).filter(Boolean);
       for(const n of names){
-        const m=members.find(m=>m.name.trim().toLowerCase()===n.toLowerCase());
-        if(!m)return{ok:false,line,error:`找不到成員：${n}`};
+        const {m,error}=lookup(n);
+        if(error)return{ok:false,line,error};
+        if(splits.some(x=>x.memberId===m.id))return{ok:false,line,error:`分攤方式重複列出同一人：${n}`};
         splits.push({memberId:m.id,ratio:1});
       }
     }else if(sp.startsWith('custom:')){
@@ -1794,8 +1811,9 @@ function parseExpenseLines(text,members,allowed=CURRENCIES.map(c=>c.code)){
         const n=pair.slice(0,eq).trim();
         const ratio=parseAmount(pair.slice(eq+1));
         if(!Number.isFinite(ratio)||ratio<=0)return{ok:false,line,error:`金額無效：${pair}`};
-        const m=members.find(m=>m.name.trim().toLowerCase()===n.toLowerCase());
-        if(!m)return{ok:false,line,error:`找不到成員：${n}`};
+        const {m,error}=lookup(n);
+        if(error)return{ok:false,line,error};
+        if(splits.some(x=>x.memberId===m.id))return{ok:false,line,error:`分攤方式重複列出同一人：${n}`};
         splits.push({memberId:m.id,ratio});
       }
       const csum=splits.reduce((s,x)=>s+x.ratio,0);
@@ -1910,6 +1928,19 @@ window.doConfirmPaste=async function(){
   setState({tab:'expenses'});
   alert(`✓ 已新增 ${toAdd.length} 筆消費`);
 };
+
+// ===================== DOUBLE-TAP GUARD =====================
+// Each submit generates new ids, so a second tap while the first is still saving would write a duplicate.
+let submitting=false;
+["doCreate","doJoin","doAddMember","doSaveExpense","doSaveLoan","doConfirmPaste"].forEach(name=>{
+  const handler=window[name];
+  window[name]=async(...args)=>{
+    if(submitting)return;
+    submitting=true;document.body.classList.add("submitting");
+    try{return await handler(...args)}
+    finally{submitting=false;document.body.classList.remove("submitting")}
+  };
+});
 
 // ===================== INIT =====================
 render();
