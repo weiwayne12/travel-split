@@ -943,21 +943,9 @@ function renderModal(){
 
   if(modal==="paste"){
     title="批次新增消費";
-    const memberList=members.map(m=>m.name).join("、");
-    const template=`旅遊成員：${memberList}
-幣別選項：TWD、JPY、USD、EUR、KRW、GBP、THB、VND、SGD、HKD、MYR、AUD、CNY
-類別選項：food(餐飲) transport(交通) hotel(住宿) ticket(門票) shopping(購物) other(其他) refund(退稅/收入；付款方欄位代表收到款項的人)
+    const template=`${pasteFormatSpec(STATE.tripData)}
 
-請把以下消費記錄轉成格式（每行一筆，TS| 開頭，共 8 欄）：
-TS|說明|金額|幣別|類別|日期(YYYY-MM-DD)|付款方式|分攤方式
-
-付款方式：
-  - 一人付全額：直接寫成員名（例：Wayne）
-  - 多人各付：paid:成員1=金額1,成員2=金額2（金額加總須等於消費金額）
-
-分攤方式：
-  - 平均分攤：equal:成員1,成員2
-  - 自訂分攤：custom:成員1=金額1,成員2=金額2（金額加總須等於消費金額）
+請把以下消費記錄依上述格式轉換，每行一筆。
 
 --- 以下貼上消費描述 ---
 `;
@@ -971,6 +959,10 @@ TS|說明|金額|幣別|類別|日期(YYYY-MM-DD)|付款方式|分攤方式
 <label class="label">貼上 AI 回傳的結果</label>
 <textarea class="paste-textarea" id="pasteInput" placeholder="TS|午餐拉麵|1200|TWD|food|2026-04-25|Wayne|equal:Wayne,Alice&#10;TS|計程車|800|TWD|transport|2026-04-25|Alice|custom:Wayne=400,Alice=400&#10;TS|聚餐|150|TWD|food|2026-04-26|paid:Wayne=100,Lina=50|custom:Wayne=80,Lina=70" oninput="renderPastePreview()"></textarea>
 <div class="paste-preview" id="pastePreview"></div>
+<div id="pasteErrBox" style="display:none">
+  <button class="btn-secondary mt-12" style="width:100%;font-size:13px" onclick="doCopyPasteErrors(event)">📋 複製錯誤問題給 AI</button>
+  <div style="font-size:12px;color:var(--c-sub);line-height:1.6;margin-top:8px">貼回給 AI 確認原因並更正，再把更正後的完整結果貼到上方，取代原本內容。</div>
+</div>
 <div class="flex gap-8 mt-12">
   <button class="btn-secondary" style="flex:1" onclick="closeModal()">取消</button>
   <button class="btn-primary" style="flex:2" id="pasteConfirmBtn" disabled onclick="doConfirmPaste()">請先貼上資料</button>
@@ -1717,8 +1709,31 @@ window.doDeleteExpense=async function(){
 };
 
 // ===================== PASTE BATCH =====================
-function parseExpenseLines(text,members){
-  return text.split('\n').map(l=>l.trim()).filter(l=>l.startsWith('TS|')).map(line=>{
+// Shared by the AI prompt template and the error report, so both always state the same rules.
+function pasteFormatSpec(td){
+  return `旅遊成員：${(td?.members||[]).map(m=>m.name).join("、")}
+幣別選項：${getAllowedCurrencies(td).join("、")}
+類別選項：food(餐飲) transport(交通) hotel(住宿) ticket(門票) shopping(購物) other(其他) refund(退稅/收入；付款方欄位代表收到款項的人)
+
+格式（每行一筆，TS| 開頭，共 8 欄）：
+TS|說明|金額|幣別|類別|日期(YYYY-MM-DD)|付款方式|分攤方式
+
+付款方式：
+  - 一人付全額：直接寫成員名（例：Wayne）
+  - 多人各付：paid:成員1=金額1,成員2=金額2（金額加總須等於消費金額）
+
+分攤方式：
+  - 平均分攤：equal:成員1,成員2
+  - 自訂分攤：custom:成員1=金額1,成員2=金額2（金額加總須等於消費金額）`;
+}
+
+// A row the AI clearly meant as a record but mis-prefixed (bullet, numbering, full-width ｜, table row).
+// Reported as an error instead of being skipped, so no expense goes missing unnoticed.
+function looksLikeExpenseLine(l){return (l.match(/[|｜]/g)||[]).length>=7&&/(^|[^A-Za-z])TS\s*[|｜]/i.test(l)}
+
+function parseExpenseLines(text,members,allowed=CURRENCIES.map(c=>c.code)){
+  return text.split('\n').map(l=>l.trim()).filter(l=>l.startsWith('TS|')||looksLikeExpenseLine(l)).map(line=>{
+    if(!line.startsWith('TS|'))return{ok:false,line,error:'開頭須為 TS|（前面不可有編號或符號，直線須用半形）'};
     const parts=line.split('|');
     if(parts.length<8)return{ok:false,line,error:'欄位不足（需 8 欄）'};
     const [,desc,amtStr,currency,category,date,paidByName,splitsStr]=parts;
@@ -1726,6 +1741,7 @@ function parseExpenseLines(text,members){
     if(!Number.isFinite(amount)||amount<=0)return{ok:false,line,error:'金額無效'};
     const cur=currency.trim().toUpperCase();
     if(!CURRENCIES.find(c=>c.code===cur))return{ok:false,line,error:`不支援幣別：${cur}`};
+    if(!allowed.includes(cur))return{ok:false,line,error:`本旅程未啟用幣別：${cur}`};
     const cat=category.trim().toLowerCase();
     if(!CATEGORIES.find(c=>c.id===cat))return{ok:false,line,error:`不支援類別：${cat}`};
     if(cat==="loan")return{ok:false,line,error:'借款請使用專用的「借款」功能新增'};
@@ -1783,15 +1799,20 @@ function parseExpenseLines(text,members){
   });
 }
 
+const PASTE_NO_ROWS='找不到 TS| 開頭的消費資料';
+
 window.renderPastePreview=function(){
   const text=document.getElementById('pasteInput')?.value||'';
   const members=STATE.tripData?.members||[];
-  const results=parseExpenseLines(text,members);
+  const results=parseExpenseLines(text,members,getAllowedCurrencies(STATE.tripData));
   const preview=document.getElementById('pastePreview');
   const btn=document.getElementById('pasteConfirmBtn');
+  const errBox=document.getElementById('pasteErrBox');
+  const hasText=!!text.trim();
+  if(errBox)errBox.style.display=(results.length?results.some(r=>!r.ok):hasText)?'':'none';
   if(!results.length){
-    if(preview)preview.innerHTML='';
-    if(btn){btn.disabled=true;btn.textContent='請先貼上資料';}
+    if(preview)preview.innerHTML=hasText?`<div class="paste-row paste-err"><span class="paste-icon">✕</span><span>${PASTE_NO_ROWS}</span></div>`:'';
+    if(btn){btn.disabled=true;btn.textContent=hasText?'沒有可匯入的資料':'請先貼上資料';}
     return;
   }
   const okCount=results.filter(r=>r.ok).length;
@@ -1813,20 +1834,62 @@ window.renderPastePreview=function(){
   }
 };
 
+// Copies text and flashes a confirmation on the button. Falls back to execCommand for
+// in-app browsers (e.g. LINE) that lack or block navigator.clipboard.
+async function copyWithFeedback(btn,text,doneText){
+  let ok=false;
+  try{await navigator.clipboard.writeText(text);ok=true}catch(e){
+    const ta=document.createElement('textarea');
+    ta.value=text;ta.readOnly=true;ta.style.cssText='position:fixed;top:0;left:0;opacity:0;font-size:16px';
+    document.body.appendChild(ta);ta.select();ta.setSelectionRange(0,text.length);
+    try{ok=document.execCommand('copy')}catch(_){}
+    ta.remove();
+  }
+  if(!ok){alert('無法自動複製，請改用 Safari 或 Chrome 開啟後再試');return}
+  btn.dataset.label??=btn.textContent;
+  btn.textContent=doneText;btn.style.color='var(--c-green)';
+  clearTimeout(btn._copyTimer);
+  btn._copyTimer=setTimeout(()=>{btn.textContent=btn.dataset.label;btn.style.color=''},3000);
+}
+
 window.doCopyTemplate=function(ev){
-  const tmpl=window._pasteTemplate||'';
-  navigator.clipboard?.writeText(tmpl).then(()=>{
-    const btn=ev.currentTarget;
-    btn.textContent='✓ 已複製！貼給 AI 後把結果貼回下方';
-    btn.style.color='var(--c-green)';
-    setTimeout(()=>{btn.textContent='📄 複製 AI 提示範本';btn.style.color='';},3000);
-  });
+  copyWithFeedback(ev.currentTarget,window._pasteTemplate||'','✓ 已複製！貼給 AI 後把結果貼回下方');
+};
+
+function buildPasteErrorReport(text,td){
+  const results=parseExpenseLines(text,td?.members||[],getAllowedCurrencies(td));
+  const bad=results.filter(r=>!r.ok);
+  const summary=results.length
+    ?`共 ${results.length} 筆，其中 ${bad.length} 筆有誤：\n\n${bad.map((r,i)=>`${i+1}. 錯誤：${r.error}\n   原文：${r.line}`).join('\n\n')}`
+    :PASTE_NO_ROWS;
+  return `你先前整理的消費資料，匯入「旅伴分帳」時發生錯誤，請協助確認原因並更正。
+
+【錯誤內容】
+${summary}
+
+【請你處理】
+1. 先逐筆簡短說明錯誤原因，說明時不要重列 TS| 資料行。
+2. 每筆只會顯示第一個檢查到的錯誤，請依下方格式規則把全部資料重新檢查一遍。
+3. 重新輸出「全部」消費（包含原本正確的），放在同一個程式碼區塊，每行以 TS| 開頭，前面不要加編號或符號。
+4. 若金額、付款人或分攤方式無法從現有資料確定，請先問我，不要自行猜測。
+
+【格式規則】
+${pasteFormatSpec(td)}
+
+【我貼上的完整資料】
+${text.trim()}
+`;
+}
+
+window.doCopyPasteErrors=function(ev){
+  const text=document.getElementById('pasteInput')?.value||'';
+  copyWithFeedback(ev.currentTarget,buildPasteErrorReport(text,STATE.tripData),'✓ 已複製！請貼回給 AI');
 };
 
 window.doConfirmPaste=async function(){
   const text=document.getElementById('pasteInput')?.value||'';
   const members=STATE.tripData?.members||[];
-  const results=parseExpenseLines(text,members);
+  const results=parseExpenseLines(text,members,getAllowedCurrencies(STATE.tripData));
   if(results.some(r=>!r.ok)){alert('批次資料含錯誤，請全部修正後再匯入');return}
   const toAdd=results.filter(r=>r.ok).map(r=>r.exp);
   if(!toAdd.length)return;
