@@ -239,6 +239,20 @@ function setPasteDraft(tripCode,text){
   try{text.trim()?localStorage.setItem(pasteDraftKey(tripCode),text):localStorage.removeItem(pasteDraftKey(tripCode))}catch{}
 }
 
+// ---- Invite links: <site>?join=CODE ----
+const SITE_URL="https://weiwayne12.github.io/travel-split/";
+// openExternalBrowser=1 asks LINE to use the phone's own browser instead of its in-app one,
+// whose storage is separate and would forget the trip.
+function inviteLink(code){return `${SITE_URL}?join=${code}&openExternalBrowser=1`}
+function getInviteCode(){
+  const code=(new URLSearchParams(location.search).get("join")||"").trim().toUpperCase();
+  return /^[A-Z0-9]{6}$/.test(code)?code:null;
+}
+// The code stays in the address while in the trip, so an iPhone home-screen icon added at that point
+// (which starts with empty storage) still knows which trip to join. Leaving the trip removes it.
+function clearInviteFromUrl(){if(getInviteCode())history.replaceState(null,"",location.pathname)}
+function isHomeScreenApp(){return navigator.standalone===true||matchMedia("(display-mode: standalone)").matches}
+
 // Which trip/tab this session is on, so a reload returns there instead of the landing screen.
 function getActiveTrip(){try{return JSON.parse(sessionStorage.getItem("active-trip"))}catch{return null}}
 function setActiveTrip(v){try{v?sessionStorage.setItem("active-trip",JSON.stringify(v)):sessionStorage.removeItem("active-trip")}catch{}}
@@ -400,7 +414,7 @@ function categoryBreakdown(members,expenses,rates){
 // ===================== RENDERER =====================
 const $=id=>document.getElementById(id);
 const app=$("app");
-let STATE={screen:"landing",tripCode:null,myMemberId:null,tripData:null,tab:"expenses",modal:null,editExpense:null,error:"",landingMode:null};
+let STATE={screen:"landing",tripCode:null,myMemberId:null,tripData:null,tab:"expenses",modal:null,editExpense:null,error:"",landingMode:null,invite:null};
 let unsubscribe=null;
 const migratingSettlementTrips=new Set();
 let refreshRatesModalOnSnapshot=false;
@@ -452,9 +466,13 @@ function renderLanding(){
       <button class="back-btn" onclick="doSetMode(null)">← 返回</button>
     </div>`;
   } else if(mode==="join"){
+    const invite=STATE.invite;
     html+=`<div class="landing-form">
-      <div><label class="label">房間代碼</label><input autocomplete="off" class="input input-big" id="joinCode" placeholder="XXXXXX" maxlength="6" oninput="this.value=this.value.toUpperCase()"></div>
+      ${invite?.name?`<p style="text-align:center;font-size:17px;font-weight:800">加入「${esc(invite.name)}」</p>`:""}
+      <div><label class="label">房間代碼</label><input autocomplete="off" class="input input-big" id="joinCode" placeholder="XXXXXX" maxlength="6" value="${esc(invite?.code||"")}" oninput="this.value=this.value.toUpperCase()"></div>
       <div><label class="label">你的暱稱</label><input autocomplete="off" class="input" id="joinName" placeholder="旅伴會看到的名字"></div>
+      ${invite?.members?.length?`<div><p style="font-size:13px;color:var(--c-sub);margin-bottom:8px">名單上已經有你？點自己的名字；沒有的話，請在上面輸入</p>
+        <div class="flex flex-wrap gap-6">${invite.members.map(m=>`<button type="button" class="pill" data-action="pick-name" data-name="${esc(m.name)}">${esc(m.name)}</button>`).join("")}</div></div>`:""}
       <button class="btn-primary" onclick="doJoin()">加入旅程</button>
       <button class="back-btn" onclick="doSetMode(null)">← 返回</button>
     </div>`;
@@ -715,7 +733,7 @@ function renderModal(){
       <p style="font-size:14px;color:#888">房間代碼</p>
       <div class="share-code">${esc(tripCode)}</div>
       <button class="btn-primary" id="copyBtn" onclick="doCopy(event)">複製邀請訊息</button>
-      <p style="font-size:12px;color:#bbb;margin-top:12px;line-height:1.6">會複製「網址＋代碼＋加入教學」，直接貼到 LINE 傳給旅伴即可</p>
+      <p style="font-size:12px;color:#bbb;margin-top:12px;line-height:1.6">會複製「專屬連結＋代碼＋教學」，直接貼到 LINE 群組即可。日後忘記代碼，點同一個連結就能回來</p>
     </div>`;
   }
 
@@ -1035,7 +1053,19 @@ function render(){
 }
 
 // ===================== ACTIONS =====================
-window.doSetMode=function(mode){setState({landingMode:mode,error:""})};
+window.doSetMode=function(mode){clearInviteFromUrl();setState({landingMode:mode,error:"",invite:null})};
+
+// Opened from an invite link for a trip this device has not joined yet
+async function openInvite(code){
+  setState({screen:"landing",landingMode:"join",invite:{code},error:""});
+  try{
+    const snap=await getDoc(doc(db,"trips",code));
+    if(STATE.screen!=="landing"||STATE.invite?.code!==code)return; // user already moved on
+    if(!snap.exists()){setState({error:"找不到此旅程，請確認邀請連結是否正確"});return}
+    const td=snap.data();
+    setState({invite:{code,name:td.name,members:td.members||[]}});
+  }catch{} // offline: the code is filled in, joining will report the error
+}
 
 window.doCreate=async function(){
   const name=$("tripName")?.value?.trim();
@@ -1068,10 +1098,15 @@ window.doJoin=async function(){
       if(!snap.exists())throw new Error("找不到此旅程，請確認代碼是否正確");
       const data=snap.data();
       const existing=(data.members||[]).find(m=>m.name===myName)||(data.members||[]).find(m=>normName(m.name)===normName(myName));
-      if(existing)return{memberId:existing.id,tripName:data.name};
+      if(existing)return{memberId:existing.id,tripName:data.name,existingName:existing.name};
       transaction.set(ref,{...data,members:[...(data.members||[]),{id:memberId,name:myName}]});
       return{memberId,tripName:data.name};
     });
+    // Typing a name that is already taken may be a returning member or a different person with the same name
+    if(result.existingName&&STATE.invite?.picked!==result.existingName
+      &&!confirm(`名單裡已經有「${result.existingName}」。\n\n是你本人：按「確定」\n只是同名：按「取消」，換個名字再加入`)){
+      setState({error:`「${result.existingName}」已有人使用，請換個可以區分的名字`});return;
+    }
     const trips=getMyTrips().filter(t=>t.code!==code);trips.push({code,name:result.tripName,myMemberId:result.memberId});saveMyTrips(trips);
     enterTrip(code,result.memberId);
   }catch(e){setState({error:e.message||"加入旅程失敗，請稍後再試"})}
@@ -1181,7 +1216,8 @@ window.doLeave=function(){
   if(unsubscribe){unsubscribe();unsubscribe=null}
   refreshRatesModalOnSnapshot=false;
   setActiveTrip(null);
-  setState({screen:"landing",tripCode:null,tripData:null,landingMode:null,modal:null});
+  clearInviteFromUrl();
+  setState({screen:"landing",tripCode:null,tripData:null,landingMode:null,modal:null,invite:null});
 };
 
 function enterTrip(code,memberId,tab="expenses"){
@@ -1298,11 +1334,14 @@ window.doUnmarkSettled=async function(id){
 };
 
 window.doCopy=function(ev){
+  const name=STATE.tripData?.name;
   const msg=`一起用「旅伴分帳」記帳吧！
-1. 打開 https://weiwayne12.github.io/travel-split/
-2. 點「加入旅程」，輸入代碼：${STATE.tripCode}
+大家點下面的連結，輸入自己的名字就能加入${name?`「${name}」`:"旅程"}：
+${inviteLink(STATE.tripCode)}
+（旅程代碼：${STATE.tripCode}。有連結或代碼的人都能修改帳目，請勿轉傳給旅伴以外的人）
+
 建議把網頁加到手機主畫面，當 App 用更方便，教學看這裡：
-https://weiwayne12.github.io/travel-split/guide.html`;
+${SITE_URL}guide.html`;
   copyWithFeedback(ev.currentTarget,msg,"✓ 已複製");
 };
 
@@ -1614,6 +1653,10 @@ document.addEventListener("click",function(e){
     else if(action==="unmark-settled"&&!actionEl.disabled)window.doUnmarkSettled(actionEl.dataset.id);
     else if(action==="set-pay-account")window.setPayAcctType(actionEl.dataset.value||"");
     else if(action==="toggle-currency")window.doToggleAllowedCurrency(actionEl.dataset.code);
+    else if(action==="pick-name"){
+      if($("joinName"))$("joinName").value=actionEl.dataset.name;
+      if(STATE.invite)STATE.invite.picked=actionEl.dataset.name;
+    }
     else if(action==="set-category")window.setExpField("category",actionEl.dataset.value);
     return;
   }
@@ -2014,9 +2057,18 @@ let submitting=false;
 });
 
 // ===================== INIT =====================
-const lastActive=getActiveTrip();
-if(lastActive&&getMyTrips().some(t=>t.code===lastActive.code))enterTrip(lastActive.code,lastActive.memberId,lastActive.tab);
-else render();
+(function start(){
+  const joined=getMyTrips(),lastActive=getActiveTrip();
+  // A home-screen icon keeps the invite address forever; once it has trips of its own, show those instead.
+  const invited=isHomeScreenApp()&&joined.length?null:getInviteCode();
+  if(lastActive&&joined.some(t=>t.code===lastActive.code)&&(!invited||invited===lastActive.code)){
+    enterTrip(lastActive.code,lastActive.memberId,lastActive.tab);return;
+  }
+  if(!invited){render();return}
+  const mine=joined.find(t=>t.code===invited);
+  if(mine)enterTrip(mine.code,mine.myMemberId);
+  else openInvite(invited);
+})();
 </script>
 </body>
 </html>
